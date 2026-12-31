@@ -40,8 +40,11 @@ so their arrows cannot cross the parent's. Then a checker verifies it.
 
 See `references/standard.md` for the JSON format and rules.
 
-Status: MVP. Python source parsing included; try/except, match and
-with are not parsed from Python yet.
+Status: MVP. The Python parser handles if/elif/else, while, for
+(incl. loop-else), try/except (each handler its own exclusive
+path)/else/finally, match, with, and break/continue/return/raise.
+Unsupported constructs stop with an error and line number instead
+of being merged or dropped silently.
 
 Full-feature example: `examples/full-feature.json` (switch, try/catch,
 break/continue as lines, annotation, ellipsis, return).
