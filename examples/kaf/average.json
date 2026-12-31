@@ -1,0 +1,84 @@
+{
+  "title": "average",
+  "language": "id",
+  "body": [
+    {
+      "type": "process",
+      "label": "total = 0",
+      "source": "line 1-1"
+    },
+    {
+      "type": "process",
+      "label": "count = 0",
+      "source": "line 2-2"
+    },
+    {
+      "type": "while",
+      "condition": "True",
+      "body": [
+        {
+          "type": "io",
+          "label": "Input value",
+          "source": "line 5-5"
+        },
+        {
+          "type": "if",
+          "condition": "value == 0",
+          "then": [
+            {
+              "type": "break",
+              "source": "line 7-7"
+            }
+          ],
+          "source": "line 6-7"
+        },
+        {
+          "type": "if",
+          "condition": "value < 0",
+          "then": [
+            {
+              "type": "io",
+              "label": "Output \"Invalid value\"",
+              "source": "line 9-9"
+            },
+            {
+              "type": "continue",
+              "source": "line 10-10"
+            }
+          ],
+          "source": "line 8-10"
+        },
+        {
+          "type": "process",
+          "label": "total += value",
+          "source": "line 11-11"
+        },
+        {
+          "type": "process",
+          "label": "count += 1",
+          "source": "line 12-12"
+        }
+      ],
+      "source": "line 4-12"
+    },
+    {
+      "type": "if",
+      "condition": "count > 0",
+      "then": [
+        {
+          "type": "io",
+          "label": "Output total / count",
+          "source": "line 15-15"
+        }
+      ],
+      "source": "line 14-17",
+      "else": [
+        {
+          "type": "io",
+          "label": "Output \"No data\"",
+          "source": "line 17-17"
+        }
+      ]
+    }
+  ]
+}

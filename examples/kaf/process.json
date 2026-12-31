@@ -1,0 +1,152 @@
+{
+  "title": "process",
+  "language": "id",
+  "start": "Mulai process(batches, limit)",
+  "body": [
+    {
+      "type": "process",
+      "label": "total = 0",
+      "source": "line 2-2"
+    },
+    {
+      "type": "for",
+      "variable": "batch",
+      "init": "batch in batches",
+      "condition": "masih ada item",
+      "body": [
+        {
+          "type": "process",
+          "label": "i = 0",
+          "source": "line 4-4"
+        },
+        {
+          "type": "while",
+          "condition": "i < len(batch)",
+          "body": [
+            {
+              "type": "process",
+              "label": "value = batch[i]",
+              "source": "line 6-6"
+            },
+            {
+              "type": "process",
+              "label": "i += 1",
+              "source": "line 7-7"
+            },
+            {
+              "type": "if",
+              "condition": "value < 0",
+              "then": [
+                {
+                  "type": "continue",
+                  "source": "line 9-9"
+                }
+              ],
+              "source": "line 8-11",
+              "else": [
+                {
+                  "type": "if",
+                  "condition": "value == 0",
+                  "then": [
+                    {
+                      "type": "break",
+                      "source": "line 11-11"
+                    }
+                  ],
+                  "source": "line 10-11"
+                }
+              ]
+            },
+            {
+              "type": "process",
+              "label": "total += value",
+              "source": "line 12-12"
+            },
+            {
+              "type": "if",
+              "condition": "total > limit",
+              "then": [
+                {
+                  "type": "return",
+                  "label": "Return \"over\"",
+                  "source": "line 14-14"
+                }
+              ],
+              "source": "line 13-14"
+            }
+          ],
+          "source": "line 5-16",
+          "else": [
+            {
+              "type": "io",
+              "label": "Output \"batch complete\"",
+              "source": "line 16-16"
+            }
+          ]
+        },
+        {
+          "type": "io",
+          "label": "Output total",
+          "source": "line 17-17"
+        }
+      ],
+      "source": "line 3-19",
+      "else": [
+        {
+          "type": "io",
+          "label": "Output \"all done\"",
+          "source": "line 19-19"
+        }
+      ]
+    },
+    {
+      "type": "while",
+      "condition": "True",
+      "body": [
+        {
+          "type": "io",
+          "label": "Input cmd",
+          "source": "line 22-22"
+        },
+        {
+          "type": "if",
+          "condition": "cmd == \"q\"",
+          "then": [
+            {
+              "type": "break",
+              "source": "line 24-24"
+            }
+          ],
+          "source": "line 23-24"
+        },
+        {
+          "type": "if",
+          "condition": "cmd != \"p\"",
+          "then": [
+            {
+              "type": "continue",
+              "source": "line 26-26"
+            }
+          ],
+          "source": "line 25-26"
+        },
+        {
+          "type": "io",
+          "label": "Output total",
+          "source": "line 27-27"
+        }
+      ],
+      "source": "line 21-27"
+    },
+    {
+      "type": "return",
+      "label": "Return total",
+      "source": "line 29-29"
+    },
+    {
+      "type": "io",
+      "label": "Output \"unreachable\"",
+      "source": "line 30-30"
+    }
+  ]
+}

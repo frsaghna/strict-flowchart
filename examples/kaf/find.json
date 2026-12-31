@@ -1,0 +1,60 @@
+{
+  "title": "find",
+  "language": "id",
+  "start": "Mulai find(pairs)",
+  "body": [
+    {
+      "type": "for",
+      "variable": "name, score",
+      "init": "name, score in pairs",
+      "condition": "masih ada item",
+      "body": [
+        {
+          "type": "if",
+          "condition": "score < 0",
+          "then": [
+            {
+              "type": "continue",
+              "source": "line 4-4"
+            }
+          ],
+          "source": "line 3-8",
+          "else": [
+            {
+              "type": "if",
+              "condition": "score > 90",
+              "then": [
+                {
+                  "type": "return",
+                  "label": "Return name",
+                  "source": "line 6-6"
+                }
+              ],
+              "source": "line 5-8",
+              "else": [
+                {
+                  "type": "io",
+                  "label": "Output name",
+                  "source": "line 8-8"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "source": "line 2-10",
+      "else": [
+        {
+          "type": "io",
+          "label": "Output \"not found\"",
+          "source": "line 10-10"
+        }
+      ]
+    },
+    {
+      "type": "return",
+      "label": "Return None",
+      "source": "line 11-11"
+    }
+  ]
+}
