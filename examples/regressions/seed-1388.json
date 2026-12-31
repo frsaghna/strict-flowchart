@@ -1,0 +1,99 @@
+{
+ "body": [
+  {
+   "type": "try",
+   "try": [
+    {
+     "type": "switch",
+     "expression": "x2",
+     "cases": [
+      {
+       "label": "0",
+       "body": [
+        {
+         "type": "process",
+         "label": "x"
+        },
+        {
+         "type": "process",
+         "label": "x"
+        }
+       ]
+      },
+      {
+       "label": "1",
+       "body": [
+        {
+         "type": "try",
+         "try": [
+          {
+           "type": "process",
+           "label": "x"
+          },
+          {
+           "type": "return",
+           "label": "Return 10"
+          }
+         ],
+         "handlers": [
+          {
+           "label": "except E",
+           "body": [
+            {
+             "type": "for",
+             "init": "i11=0",
+             "condition": "i11<3",
+             "update": "i11+=1",
+             "body": [
+              {
+               "type": "process",
+               "label": "x"
+              },
+              {
+               "type": "process",
+               "label": "s13"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "label": "2",
+       "body": [
+        {
+         "type": "process",
+         "label": "x"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "handlers": [
+    {
+     "label": "except E",
+     "body": [
+      {
+       "type": "process",
+       "label": "x"
+      }
+     ]
+    }
+   ],
+   "else": [
+    {
+     "type": "process",
+     "label": "x"
+    },
+    {
+     "type": "process",
+     "label": "x"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,67 @@
+{
+ "body": [
+  {
+   "type": "switch",
+   "expression": "x2",
+   "cases": [
+    {
+     "label": "0",
+     "body": [
+      {
+       "type": "process",
+       "label": "x"
+      }
+     ]
+    },
+    {
+     "label": "1",
+     "body": [
+      {
+       "type": "process",
+       "label": "s12"
+      },
+      {
+       "type": "try",
+       "try": [
+        {
+         "type": "return",
+         "label": "Return 14"
+        }
+       ],
+       "handlers": [
+        {
+         "label": "except E",
+         "body": [
+          {
+           "type": "while",
+           "condition": "w15?",
+           "body": [
+            {
+             "type": "process",
+             "label": "x"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "label": "except E",
+         "body": [
+          {
+           "type": "process",
+           "label": "x"
+          },
+          {
+           "type": "return",
+           "label": "Return 22"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

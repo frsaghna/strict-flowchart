@@ -1,0 +1,92 @@
+{
+ "body": [
+  {
+   "type": "do_while",
+   "condition": "d2?",
+   "body": [
+    {
+     "type": "do_while",
+     "condition": "d3?",
+     "body": [
+      {
+       "type": "process",
+       "label": "x"
+      },
+      {
+       "type": "parallel",
+       "branches": [
+        [
+         {
+          "type": "switch",
+          "expression": "x8",
+          "cases": [
+           {
+            "label": "0",
+            "body": [
+             {
+              "type": "process",
+              "label": "x"
+             },
+             {
+              "type": "process",
+              "label": "s10"
+             }
+            ]
+           },
+           {
+            "label": "1",
+            "body": [
+             {
+              "type": "process",
+              "label": "x"
+             }
+            ]
+           }
+          ],
+          "default": [
+           {
+            "type": "break"
+           },
+           {
+            "type": "process",
+            "label": "x"
+           }
+          ]
+         }
+        ],
+        [
+         {
+          "type": "if",
+          "condition": "c14?",
+          "then": [
+           {
+            "type": "process",
+            "label": "x"
+           }
+          ],
+          "else": [
+           {
+            "type": "continue"
+           },
+           {
+            "type": "continue"
+           }
+          ]
+         },
+         {
+          "type": "process",
+          "label": "x"
+         }
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "type": "process",
+     "label": "x"
+    }
+   ]
+  }
+ ]
+}
