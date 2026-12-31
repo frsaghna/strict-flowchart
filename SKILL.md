@@ -64,3 +64,11 @@ do_while, for, parallel, try/catch/finally, break, continue, return.
 Any block may carry `annotation`, `id`, `descriptor`, `source`.
 For Python code, prefer `scripts/from_python.py code.py --function name`
 over hand translation. Render with `--svg`, `--drawio`, `--pdf`.
+
+## Other languages
+
+For source that is not Python, map **each source statement** to exactly
+one block and put its line number in the block's `source` field
+(`"line 14-14"`). Never merge statements into one box or drop one
+silently. If a statement cannot be mapped, stop and report it with its
+line number instead of approximating.

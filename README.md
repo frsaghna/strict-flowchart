@@ -48,3 +48,19 @@ of being merged or dropped silently.
 
 Full-feature example: `examples/full-feature.json` (switch, try/catch,
 break/continue as lines, annotation, ellipsis, return).
+
+## Guarantees
+
+Guaranteed by the engine, for every valid flowchart JSON: the chart
+renders (never refused), arrows do not cross, opposite-flow lines never
+share a segment, lines do not touch unrelated symbols, every decision
+has one entry and labelled exits, and no line dangles. A jump that
+cannot be routed as a line uses a connector pair for that jump only.
+The Python parser never drops or merges code silently: unsupported
+constructs error with a line number, skipped functions/classes are
+reported.
+
+Depends on the agent: for languages other than Python, the agent maps
+statements to JSON blocks (SKILL.md requires a line number per block
+and a report for anything unmappable). The engine guarantees the
+drawing; the mapping's faithfulness is the agent's responsibility.
