@@ -577,3 +577,34 @@ class TestKafRound2(unittest.TestCase):
                 if abs(e["points"][-1][1] - (ell["cy"] - ell["h"] / 2)) < 1]
         self.assertTrue(into)
         self.assertFalse(any(e.get("arrow", True) for e in into))
+
+
+class TestPropertyGuarantees(unittest.TestCase):
+    def test_switch_case_returns_then_statement(self):
+        from verify import verify
+        doc = {"body": [
+            {"type": "switch", "expression": "x", "cases": [
+                {"label": "1", "body": [
+                    {"type": "return", "label": "Return 1"}]},
+                {"label": "2", "body": [
+                    {"type": "process", "label": "y = 2"}]}],
+             "default": [{"type": "process", "label": "y = 0"}]},
+            {"type": "process", "label": "after"}]}
+        self.assertEqual(verify(doc, fc.build(doc)), [])
+
+    def test_all_examples_verify(self):
+        from verify import verify
+        for path in sorted(EXAMPLES.rglob("*.json")):
+            doc = json.loads(path.read_text())
+            self.assertEqual(verify(doc, fc.build(doc)), [], str(path))
+
+    def test_parser_kwargs_guard_and_skipped(self):
+        import ast
+        import from_python as fp
+        code = ("match x:\n    case 1 if x > 0:\n        f(a, k=2, **kw)\n"
+                "    case _:\n        pass\n")
+        body = fp.convert_body(ast.parse(code).body, code.splitlines())
+        text = json.dumps(body)
+        self.assertIn("1 if x > 0", text)
+        self.assertIn("k=2", text)
+        self.assertIn("**kw", text)
