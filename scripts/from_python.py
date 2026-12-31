@@ -94,8 +94,10 @@ def convert(stmt, lines):
                     case.pattern.pattern is None:
                 default = body
             else:
-                cases.append({"label": src(case.pattern, lines),
-                              "body": body})
+                label = src(case.pattern, lines)
+                if case.guard is not None:
+                    label += f" if {src(case.guard, lines)}"
+                cases.append({"label": label, "body": body})
         blk = {"type": "switch", "expression": src(stmt.subject, lines),
                "cases": cases, **ref}
         if default is not None:
@@ -104,7 +106,11 @@ def convert(stmt, lines):
     if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
         call = stmt.value
         name = src(call.func, lines)
-        args = ", ".join(src(a, lines) for a in call.args)
+        parts = [src(a, lines) for a in call.args]
+        parts += [(f"{kw.arg}={src(kw.value, lines)}" if kw.arg
+                   else f"**{src(kw.value, lines)}")
+                  for kw in call.keywords]
+        args = ", ".join(parts)
         if name == "print":
             return [{"type": "io", "label": f"Output {args}", **ref}]
         return [{"type": "predefined", "label": f"{name}({args})", **ref}]

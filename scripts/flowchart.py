@@ -81,6 +81,18 @@ class Box:
             self.exit_point = other.exit_point
         self.left = max(self.left, other.left)
         self.right = max(self.right, other.right)
+        # extents from actual geometry: nested lanes must reserve space
+        # in parent columns (jump placeholders excluded; they resolve
+        # to a lane owned by an ancestor)
+        for sh in other.shapes:
+            self.left = max(self.left, -(sh["cx"] - sh["w"] / 2))
+            self.right = max(self.right, sh["cx"] + sh["w"] / 2)
+        for e in other.edges:
+            if e.get("target"):
+                continue
+            for x, _ in e["points"]:
+                self.left = max(self.left, -x)
+                self.right = max(self.right, x)
 
 
 def wrap(label, chars):
@@ -178,6 +190,13 @@ def _jump_kind(blocks):
     return None
 
 
+def _stagger(cfg):
+    """Offset merge levels so merge lines from different constructs
+    never share a horizontal level (opposite-flow overlap)."""
+    cfg["merge_count"] = cfg.get("merge_count", 0) + 1
+    return cfg["merge_count"] * 6
+
+
 def layout_if(blk, cfg, ctx=()):
     dia = leaf("decision", blk["condition"])
     dh, dw = dia.height, dia.shapes[0]["w"]
@@ -208,7 +227,7 @@ def layout_if(blk, cfg, ctx=()):
         jump_label = cfg["yes"] if jump_is_then else cfg["no"]
         spine_label = cfg["no"] if jump_is_then else cfg["yes"]
         spine_h = spine_box.height if spine_box else 0
-        merge_y = branch_y + max(spine_h, jump_box.height) + GAP
+        merge_y = branch_y + max(spine_h, jump_box.height) + GAP + _stagger(cfg)
         if spine_box:
             out.absorb(spine_box.shifted(0, branch_y))
         out.edges.append(edge([(0, dh), (0, branch_y)], spine_label,
@@ -247,7 +266,7 @@ def layout_if(blk, cfg, ctx=()):
                           arrow=_entry_arrow(blk.get("then", []))))
     if els is None:
         chan = max(then.right, dw / 2) + CHANNEL
-        merge_y = branch_y + then.height + GAP
+        merge_y = branch_y + then.height + GAP + _stagger(cfg)
         out.edges.append(edge([(dw / 2, dh / 2), (chan, dh / 2),
                                (chan, merge_y), (0, merge_y)],
                               cfg["no"], (dw / 2 + 8, dh / 2 - 8)))
@@ -258,7 +277,7 @@ def layout_if(blk, cfg, ctx=()):
     else:
         else_x = max(then.right, dw / 2) + 64 + els.left
         out.absorb(els.shifted(else_x, branch_y))
-        merge_y = branch_y + max(then.height, els.height) + GAP
+        merge_y = branch_y + max(then.height, els.height) + GAP + _stagger(cfg)
         out.edges.append(edge([(dw / 2, dh / 2), (else_x, dh / 2),
                                (else_x, branch_y)],
                               cfg["no"], (dw / 2 + 8, dh / 2 - 8),
@@ -592,7 +611,7 @@ def layout_switch(blk, cfg, ctx=()):
     dh = dia.height
     bus_y = dh + GAP
     col_y = bus_y + GAP
-    merge_y = col_y + max(c.height for c in columns) + GAP
+    merge_y = col_y + max(c.height for c in columns) + GAP + _stagger(cfg)
     gap = 64
     widths = [c.left + c.right for c in columns]
     total = sum(widths) + gap * (len(columns) - 1)
@@ -612,8 +631,14 @@ def layout_switch(blk, cfg, ctx=()):
                                    (spine, merge_y), (0, merge_y)]))
         x += w + gap
     out.edges.append(edge([(0, dh), (0, bus_y)], arrow=False))
-    out.edges.append(edge([(spines[0], bus_y), (spines[-1], bus_y)],
-                          arrow=False))
+    # bus in two halves from the spine: one through-segment would
+    # cross the diamond's drop line
+    if spines[0] < 0:
+        out.edges.append(edge([(0, bus_y), (spines[0], bus_y)],
+                              arrow=False))
+    if spines[-1] > 0:
+        out.edges.append(edge([(0, bus_y), (spines[-1], bus_y)],
+                              arrow=False))
     out.left = max(out.left, total / 2)
     out.right = max(out.right, total / 2)
     out.height = merge_y
@@ -642,13 +667,16 @@ def layout_try(blk, cfg, ctx=()):
         handlers = [{"label": blk.get("exception") or cfg["exception"],
                      "body": blk.get("catch", [])}]
     try_box = sequence(blk.get("try", []), cfg, ctx)
-    else_box = sequence(blk["else"], cfg, ctx) if blk.get("else") else None
+    # try/else never runs when the try body ends in return/break/etc
+    else_box = sequence(blk["else"], cfg, ctx) \
+        if blk.get("else") and not _terminal(blk.get("try", [])) else None
     handler_boxes = [sequence(h.get("body", []), cfg, ctx)
                      for h in handlers]
     body_y = GAP
     spine_h = try_box.height + (GAP + else_box.height if else_box else 0)
     merge_y = body_y + max([spine_h] +
-                           [h.height for h in handler_boxes]) + GAP
+                           [h.height for h in handler_boxes]) + GAP \
+        + _stagger(cfg)
     out = Box()
     out.absorb(try_box.shifted(0, body_y))
     out.edges.append(edge([(0, 0), (0, body_y)],
@@ -666,7 +694,10 @@ def layout_try(blk, cfg, ctx=()):
     elif not _terminal(blk.get("try", [])):
         out.edges.append(edge([(0, body_y + try_box.height),
                                (0, merge_y)], arrow=False))
-    x = try_box.right
+    # handler columns sit beyond the else block's extents too: the
+    # else runs on the spine below the try body, and a handler's
+    # merge line must not pass through it
+    x = max(try_box.right, else_box.right if else_box else 0)
     for h, hbox in zip(handlers, handler_boxes):
         hx = x + 64 + hbox.left
         out.absorb(hbox.shifted(hx, body_y))
@@ -918,6 +949,7 @@ def _build(doc, jump_style, lane_extra=0, connector_targets=()):
     _connector_centres(box)
     box = _shared_lane_arrows(_simplify_staircases(
         _merge_pass_through(box)))
+    _fix_opposite_overlaps(box)
     # extents from actual geometry (jump lanes may exceed box estimates)
     xs = [x for e in box.edges for x, _ in e["points"]]
     xs += [sh["cx"] - sh["w"] / 2 for sh in box.shapes]
@@ -982,6 +1014,13 @@ def _merge_pass_through(box):
                 continue
             if symbol_at(pt):
                 continue
+            # never merge a direction reversal into one polyline
+            a_dir = (pt[0] - a["points"][-2][0],
+                     pt[1] - a["points"][-2][1])
+            b_dir = (b["points"][1][0] - pt[0],
+                     b["points"][1][1] - pt[1])
+            if a_dir[0] * b_dir[0] + a_dir[1] * b_dir[1] < 0:
+                continue
             merged = dict(b)
             if a.get("target") and not b.get("target"):
                 merged["target"] = a["target"]
@@ -1040,7 +1079,10 @@ def _simplify_staircases(box):
                     break
                 run.append(pts[j + 1])
                 j += 1
-            if horizontals >= 2 and len(run) >= 5 and not (
+            reversal = (j + 1 < len(pts) and direction is not None and
+                        pts[j + 1][1] == pts[j][1] and
+                        (pts[j + 1][0] - pts[j][0]) * direction < 0)
+            if horizontals >= 2 and len(run) >= 5 and not reversal and not (
                     j == len(pts) - 1 and any(
                         abs(run[-1][0] - sh["cx"]) < 1
                         and abs(run[-1][1] - (sh["cy"] - sh["h"] / 2)) < 1
@@ -1095,6 +1137,88 @@ def _shared_lane_arrows(box):
     return box
 
 
+def _fix_opposite_overlaps(box):
+    """Shift a merge segment to a free level when it shares one with
+    an opposite-flow segment. Bends only; symbols never move."""
+    for _ in range(200):
+        segs = []
+        for ei, e in enumerate(box.edges):
+            for k, (a, b) in enumerate(zip(e["points"], e["points"][1:])):
+                if a[1] == b[1] and a[0] != b[0]:
+                    segs.append((ei, k, a, b))
+        pair = None
+        for x in range(len(segs)):
+            for y in range(x + 1, len(segs)):
+                ei, k, a, b = segs[x]
+                ej, m, c, d = segs[y]
+                if ei != ej and a[1] == c[1] and \
+                        (b[0] - a[0]) * (d[0] - c[0]) < 0 and \
+                        max(min(a[0], b[0]), min(c[0], d[0])) < \
+                        min(max(a[0], b[0]), max(c[0], d[0])):
+                    pair = (segs[x], segs[y])
+                    break
+            if pair:
+                break
+        if not pair:
+            return box
+        (ei, k, a, b), (ej, m, c, d) = pair
+        if abs(d[0] - c[0]) < abs(b[0] - a[0]):
+            ei, k, a, b = ej, m, c, d
+        lo, hi = min(a[0], b[0]), max(a[0], b[0])
+        occupied = {s[2][1] for s in segs
+                    if max(lo, min(s[2][0], s[3][0])) <
+                    min(hi, max(s[2][0], s[3][0]))}
+        verticals = [(x, min(y1, y2), max(y1, y2))
+                     for e in box.edges
+                     for (x, y1), (x2, y2) in
+                     zip(e["points"], e["points"][1:]) if x == x2]
+        def free(dy):
+            y = a[1] + dy
+            return y not in occupied and not any(
+                lo < x < hi and ylo < y < yhi
+                for x, ylo, yhi in verticals)
+        dy = next((dy for dy in
+                   [d for n in range(6, 4000, 6) for d in (n, -n)]
+                   if free(dy)), None)
+        if dy is None:
+            return box  # connector fallback will handle the jump
+        pts = box.edges[ei]["points"]
+        pts[k] = (pts[k][0], pts[k][1] + dy)
+        pts[k + 1] = (pts[k + 1][0], pts[k + 1][1] + dy)
+    return box
+
+
+def _geometry_bad_edges(box):
+    """Edge indices involved in crossing / opposite-overlap / touching
+    an unrelated symbol. Used to blame jumps for connector fallback."""
+    bad = set()
+    segs = []
+    for i, e in enumerate(box.edges):
+        for a, b in zip(e["points"], e["points"][1:]):
+            if a != b:
+                segs.append((i, a, b))
+    for x in range(len(segs)):
+        i, a, b = segs[x]
+        for j, c, d in segs[x + 1:]:
+            if _proper_crossing((a, b), (c, d)):
+                bad.update((i, j))
+            # opposite-flow overlap
+            if a[0] == b[0] == c[0] == d[0] and \
+                    (b[1] - a[1]) * (d[1] - c[1]) < 0 and \
+                    max(min(a[1], b[1]), min(c[1], d[1])) < \
+                    min(max(a[1], b[1]), max(c[1], d[1])):
+                bad.update((i, j))
+            if a[1] == b[1] == c[1] == d[1] and \
+                    (b[0] - a[0]) * (d[0] - c[0]) < 0 and \
+                    max(min(a[0], b[0]), min(c[0], d[0])) < \
+                    min(max(a[0], b[0]), max(c[0], d[0])):
+                bad.update((i, j))
+    for i, a, b in segs:
+        if _seg_hits_shape(a, b, box.shapes):
+            bad.add(i)
+    return bad
+
+
 def build(doc):
     """Lines by default, per jump. Reroute lanes first; a connector
     pair only for a jump with no collision-free route, or exceeding
@@ -1109,14 +1233,14 @@ def build(doc):
     reasons = []
     for _ in range(12):
         box = _build(doc, "line", 0, connector_targets)
-        if find_crossings(box):
+        if _geometry_bad_edges(box):
             for lane_extra in (56, 112, 224):
                 rerouted = _build(doc, "line", lane_extra,
                                   connector_targets)
-                if not find_crossings(rerouted):
+                if not _geometry_bad_edges(rerouted):
                     box = rerouted
                     break
-        crossings = find_crossings(box)
+        crossings = _geometry_bad_edges(box)
         bad = {}
         if max_len is not None:
             for e in box.edges:
@@ -1136,8 +1260,8 @@ def build(doc):
             # only blame jumps actually crossing: check each jump edge
             bad = {t: r for t, r in bad.items()
                    if "max_line_length" in r or any(
-                       e.get("target") == t and _edge_crosses(box, e)
-                       for e in box.edges)}
+                       e.get("target") == t and idx in crossings
+                       for idx, e in enumerate(box.edges))}
         if not bad:
             box.connector_reasons = reasons
             return box
