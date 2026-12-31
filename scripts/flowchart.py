@@ -146,7 +146,8 @@ def _entry_arrow(blocks):
     first = blocks[0]
     if first["type"] == "for" and first.get("init"):
         return True  # preparation symbol receives the arrowhead
-    return first["type"] not in ("while", "do_while", "for")
+    return first["type"] not in ("while", "do_while", "for",
+                                 "ellipsis")
 
 
 def sequence(blocks, cfg, ctx=()):
@@ -290,7 +291,9 @@ def _has_own_break(blocks):
                 return True
         elif t == "try":
             if any(_has_own_break(blk.get(k, []))
-                   for k in ("try", "catch", "finally")):
+                   for k in ("try", "catch", "else", "finally")) or \
+                    any(_has_own_break(h.get("body", []))
+                        for h in blk.get("handlers", [])):
                 return True
         elif t == "parallel":
             if any(_has_own_break(b) for b in blk.get("branches", [])):
@@ -453,7 +456,10 @@ def layout_while(blk, cfg, ctx=(), update=None):
     out.height = merge_y
     out.anchors[cont_t] = (0, body_end + update_gap / 2) if update_box \
         else (0, junction_y)
-    out.anchor_lanes[cont_t] = left_chan
+    # continue with an update step travels down to the update, opposite
+    # the loop-back travelling up: it gets its own inner lane
+    out.anchor_lanes[cont_t] = left_chan + CHANNEL / 2 if update_box \
+        else left_chan
     if break_t in body.jumps:
         out.anchors[break_t] = (0, merge_y)
         out.anchor_lanes[break_t] = break_lane
@@ -513,7 +519,7 @@ def layout_do_while(blk, cfg, ctx=()):
     out.left = max(out.left, -left_chan)
     out.height = exit_y
     out.anchors[cont_t] = (0, junction_y)
-    out.anchor_lanes[cont_t] = left_chan
+    out.anchor_lanes[cont_t] = left_chan + CHANNEL / 2
     out.anchor_lanes[break_t] = max(body.right, dw / 2) + CHANNEL
     if break_t in body.jumps:
         if break_connector:
@@ -629,28 +635,51 @@ def layout_switch(blk, cfg, ctx=()):
 
 
 def layout_try(blk, cfg, ctx=()):
+    """Each except handler is its own exclusive column; try/else runs
+    on the spine after the try body; finally after the merge."""
+    handlers = blk.get("handlers")
+    if handlers is None:  # legacy catch/exception form
+        handlers = [{"label": blk.get("exception") or cfg["exception"],
+                     "body": blk.get("catch", [])}]
     try_box = sequence(blk.get("try", []), cfg, ctx)
-    catch_box = sequence(blk.get("catch", []), cfg, ctx)
-    catch_x = try_box.right + 64 + catch_box.left
+    else_box = sequence(blk["else"], cfg, ctx) if blk.get("else") else None
+    handler_boxes = [sequence(h.get("body", []), cfg, ctx)
+                     for h in handlers]
     body_y = GAP
-    merge_y = body_y + max(try_box.height, catch_box.height) + GAP
+    spine_h = try_box.height + (GAP + else_box.height if else_box else 0)
+    merge_y = body_y + max([spine_h] +
+                           [h.height for h in handler_boxes]) + GAP
     out = Box()
     out.absorb(try_box.shifted(0, body_y))
-    out.absorb(catch_box.shifted(catch_x, body_y))
     out.edges.append(edge([(0, 0), (0, body_y)],
                           arrow=_entry_arrow(blk.get("try", []))))
-    exc = blk.get("exception") or cfg["exception"]
-    out.edges.append(edge([(0, GAP / 2), (catch_x, GAP / 2),
-                           (catch_x, body_y)],
-                          exc, (catch_x + 8, GAP / 2 - 8), dashed=True,
-                          arrow=_entry_arrow(blk.get("catch", []))))
-    if not _terminal(blk.get("try", [])):
-        out.edges.append(edge([(0, body_y + try_box.height), (0, merge_y)],
-                              arrow=False))
-    if not _terminal(blk.get("catch", [])):
-        out.edges.append(edge([(catch_x, body_y + catch_box.height),
-                               (catch_x, merge_y), (0, merge_y)]))
-    out.right = max(out.right, catch_x + catch_box.right)
+    if else_box:
+        else_y = body_y + try_box.height + GAP
+        if not _terminal(blk.get("try", [])):
+            out.edges.append(edge([(0, body_y + try_box.height),
+                                   (0, else_y)],
+                                  arrow=_entry_arrow(blk["else"])))
+        out.absorb(else_box.shifted(0, else_y))
+        if not _terminal(blk["else"]):
+            out.edges.append(edge([(0, else_y + else_box.height),
+                                   (0, merge_y)], arrow=False))
+    elif not _terminal(blk.get("try", [])):
+        out.edges.append(edge([(0, body_y + try_box.height),
+                               (0, merge_y)], arrow=False))
+    x = try_box.right
+    for h, hbox in zip(handlers, handler_boxes):
+        hx = x + 64 + hbox.left
+        out.absorb(hbox.shifted(hx, body_y))
+        out.edges.append(edge([(0, GAP / 2), (hx, GAP / 2),
+                               (hx, body_y)],
+                              h.get("label") or cfg["exception"],
+                              (hx + 8, GAP / 2 - 8), dashed=True,
+                              arrow=_entry_arrow(h.get("body", []))))
+        if not _terminal(h.get("body", [])):
+            out.edges.append(edge([(hx, body_y + hbox.height),
+                                   (hx, merge_y), (0, merge_y)]))
+        x = hx + hbox.right
+    out.right = max(out.right, x)
     out.height = merge_y
     if blk.get("finally"):
         fin = sequence(blk["finally"], cfg, ctx)
@@ -886,6 +915,7 @@ def _build(doc, jump_style, lane_extra=0, connector_targets=()):
                 lane += lane_extra if lane >= 0 else -lane_extra
             e["points"][-1] = (lane, e["points"][-1][1])
             e["points"] += [(lane, ty), (tx, ty)]
+    _connector_centres(box)
     box = _shared_lane_arrows(_simplify_staircases(
         _merge_pass_through(box)))
     # extents from actual geometry (jump lanes may exceed box estimates)
@@ -896,6 +926,23 @@ def _build(doc, jump_style, lane_extra=0, connector_targets=()):
         box.left = max(box.left, -min(xs))
         box.right = max(box.right, max(xs))
     return box
+
+
+def _connector_centres(box):
+    """Entry/exit lines run to the connector circle centre (the white
+    fill covers the inside part, so the line points at the centre)."""
+    for sh in box.shapes:
+        if sh["kind"] != "connector":
+            continue
+        cx, cy, hh = sh["cx"], sh["cy"], sh["h"] / 2
+        for e in box.edges:
+            pts = e["points"]
+            if abs(pts[-1][0] - cx) < 1 and abs(abs(pts[-1][1] - cy)
+                                                - hh) < 1:
+                pts[-1] = (cx, cy)
+            if abs(pts[0][0] - cx) < 1 and abs(abs(pts[0][1] - cy)
+                                               - hh) < 1:
+                pts[0] = (cx, cy)
 
 
 def _merge_pass_through(box):
@@ -1205,10 +1252,20 @@ def validate(doc):
                     errors.append(f"{p}: try needs a body")
                 else:
                     walk(blk["try"], depth + 1, p + ".try", ctx)
-                if not blk.get("catch"):
-                    errors.append(f"{p}: try needs a catch body")
-                else:
+                if blk.get("handlers"):
+                    for i, h in enumerate(blk["handlers"]):
+                        if not h.get("body"):
+                            errors.append(
+                                f"{p}: handler {i} needs a body")
+                        else:
+                            walk(h["body"], depth + 1,
+                                 f"{p}.handlers[{i}]", ctx)
+                elif blk.get("catch"):
                     walk(blk["catch"], depth + 1, p + ".catch", ctx)
+                elif not blk.get("finally"):
+                    errors.append(f"{p}: try needs a handler or finally")
+                if blk.get("else"):
+                    walk(blk["else"], depth + 1, p + ".else", ctx)
                 if blk.get("finally"):
                     walk(blk["finally"], depth + 1, p + ".finally", ctx)
             if t == "break" and not ctx:
@@ -1270,6 +1327,8 @@ def find_crossings(box):
                         found.append(f"arrow crossing near {s1} x {s2}")
         for seg in _segments(e1["points"]):
             for s in box.shapes:
+                if s["kind"] == "connector" and (s["cx"], s["cy"]) in seg:
+                    continue
                 if _through_shape(seg, s):
                     found.append(f"arrow through '{' '.join(s['lines'])}' at {seg}")
     return found

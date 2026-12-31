@@ -66,15 +66,26 @@ def convert(stmt, lines):
             label += " " + src(stmt.value, lines)
         return [{"type": "return", "label": label, **ref}]
     if isinstance(stmt, ast.Try):
-        blk = {"type": "try", "try": convert_body(stmt.body, lines),
-               "catch": [], **ref}
+        handlers = []
         for handler in stmt.handlers:
-            name = src(handler.type, lines) if handler.type else "Exception"
-            blk["exception"] = name
-            blk["catch"].extend(convert_body(handler.body, lines))
+            label = "except"
+            if handler.type is not None:
+                label += " " + src(handler.type, lines)
+            if handler.name:
+                label += f" as {handler.name}"
+            handlers.append({"label": label,
+                             "body": convert_body(handler.body, lines)})
+        blk = {"type": "try", "try": convert_body(stmt.body, lines),
+               "handlers": handlers, **ref}
+        if stmt.orelse:
+            blk["else"] = convert_body(stmt.orelse, lines)
         if stmt.finalbody:
             blk["finally"] = convert_body(stmt.finalbody, lines)
         return [blk]
+    if isinstance(stmt, (ast.With, ast.AsyncWith)):
+        items = ", ".join(src(i, lines) for i in stmt.items)
+        return [{"type": "process", "label": f"with {items}", **ref}] + \
+            convert_body(stmt.body, lines)
     if isinstance(stmt, ast.Match):
         cases, default = [], None
         for case in stmt.cases:
@@ -97,17 +108,18 @@ def convert(stmt, lines):
         if name == "print":
             return [{"type": "io", "label": f"Output {args}", **ref}]
         return [{"type": "predefined", "label": f"{name}({args})", **ref}]
-    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef,
-                         ast.ClassDef, ast.Import, ast.ImportFrom,
-                         ast.Pass)):
-        return []
+    if isinstance(stmt, ast.Pass):
+        return [{"type": "process", "label": "pass", **ref}]
     if isinstance(stmt, ast.Assign) and any(
             isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
             and n.func.id == "input" for n in ast.walk(stmt.value)):
         target = ", ".join(src(t, lines) for t in stmt.targets)
         return [{"type": "io", "label": f"Input {target}", **ref}]
-    # assignment / augmented / annotated / anything else: one process box
-    return [{"type": "process", "label": src(stmt, lines), **ref}]
+    if isinstance(stmt, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+        return [{"type": "process", "label": src(stmt, lines), **ref}]
+    raise ValueError(
+        f"unsupported construct {type(stmt).__name__} "
+        f"at line {stmt.lineno}: {src(stmt, lines).splitlines()[0]}")
 
 
 def main(argv=None):
@@ -116,6 +128,16 @@ def main(argv=None):
     ap.add_argument("--function", help="chart only this function")
     ap.add_argument("--language", default="en", choices=["id", "en"])
     args = ap.parse_args(argv)
+    try:
+        return _run(args)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+def _run(args):
+    global LANG
+    LANG = args.language
     text = Path(args.input).read_text()
     lines = text.splitlines()
     tree = ast.parse(text)
