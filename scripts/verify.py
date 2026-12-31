@@ -175,8 +175,9 @@ def verify(doc, box):
         if not anchored(pt):
             problems.append(f"dangling line endpoint {pt}")
     # drawn labels cover expected control-flow labels
-    drawn = [" ".join(sh["lines"]) for sh in shapes]
+    drawn = ["".join(" ".join(sh["lines"]).split()) for sh in shapes]
     for label in _expected_labels(doc.get("body", [])):
+        label = "".join(label.split())
         if not any(label in d or d in label for d in drawn):
             problems.append(f"expected block not drawn: {label}")
     return problems

@@ -142,7 +142,25 @@ def _terminal(blocks, include_terminator=True):
     kinds = ("break", "continue", "return", "raise")
     if include_terminator:
         kinds += ("terminator",)
-    return bool(blocks) and blocks[-1].get("type") in kinds
+    if not blocks:
+        return False
+    last = blocks[-1]
+    if last.get("type") in kinds:
+        return True
+    if last.get("type") == "if" and last.get("else"):
+        return (_terminal(last["then"], include_terminator) and
+                _terminal(last["else"], include_terminator))
+    if last.get("type") == "switch" and last.get("default"):
+        return all(_terminal(c.get("body", []), include_terminator)
+                   for c in last.get("cases", [])) and \
+            _terminal(last["default"], include_terminator)
+    if last.get("type") == "try":
+        handlers = last.get("handlers") or \
+            [{"body": last.get("catch", [])}]
+        return _terminal(last.get("try", []), include_terminator) and \
+            all(_terminal(h.get("body", []), include_terminator)
+                for h in handlers)
+    return False
 
 
 def _next_id(cfg, prefix):
