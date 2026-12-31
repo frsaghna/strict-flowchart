@@ -864,7 +864,7 @@ def layout_parallel(blk, cfg, ctx=()):
 
 
 def _build(doc, jump_style, lane_extra=0, connector_targets=()):
-    cfg = dict(LABELS[doc.get("language", "id")])
+    cfg = dict(LABELS[doc.get("language", "en")])
     cfg["loop_style"] = doc.get("loop_style", "decision")
     cfg["jump_style"] = jump_style
     cfg["connector_targets"] = set(connector_targets)
@@ -1123,7 +1123,7 @@ def validate(doc):
     errors, warnings = [], []
     if not isinstance(doc, dict) or not isinstance(doc.get("body"), list):
         return ["document must be an object with a 'body' list"], []
-    if doc.get("language", "id") not in LABELS:
+    if doc.get("language", "en") not in LABELS:
         errors.append("language must be 'id' or 'en'")
     if doc.get("loop_style", "decision") not in ("decision", "loop_limit"):
         errors.append("loop_style must be 'decision' or 'loop_limit'")

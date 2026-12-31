@@ -12,6 +12,9 @@ import sys
 from pathlib import Path
 
 
+LANG = "en"
+
+
 def src(node, lines):
     return ast.get_source_segment("\n".join(lines), node) or ast.unparse(node)
 
@@ -42,7 +45,8 @@ def convert(stmt, lines):
                  "variable": src(stmt.target, lines),
                  "init": f"{src(stmt.target, lines)} in "
                          f"{src(stmt.iter, lines)}",
-                 "condition": "masih ada item" ,
+                 "condition": ("masih ada item" if LANG == "id"
+                             else "more items?"),
                  "body": convert_body(stmt.body, lines), **ref}
         if stmt.orelse:
             blk["else"] = convert_body(stmt.orelse, lines)
@@ -110,7 +114,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("input", help="Python source file")
     ap.add_argument("--function", help="chart only this function")
-    ap.add_argument("--language", default="id", choices=["id", "en"])
+    ap.add_argument("--language", default="en", choices=["id", "en"])
     args = ap.parse_args(argv)
     text = Path(args.input).read_text()
     lines = text.splitlines()
