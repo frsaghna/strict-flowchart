@@ -1,0 +1,1 @@
+{"title": "Jumlah dengan loop limit", "language": "id", "loop_style": "loop_limit", "body": [{"type": "io", "label": "Input n"}, {"type": "process", "label": "total = 0"}, {"type": "for", "name": "Jumlah", "init": "i = 0", "condition": "i < n", "update": "i = i + 1", "body": [{"type": "process", "label": "total = total + i"}]}, {"type": "io", "label": "Output total"}]}

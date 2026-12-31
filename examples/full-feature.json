@@ -1,0 +1,18 @@
+{"title": "Full feature", "language": "id", "body": [
+ {"type": "io", "label": "Input mode, n", "annotation": "dari user"},
+ {"type": "switch", "expression": "mode?", "cases": [
+   {"label": "'hitung'", "body": [
+     {"type": "for", "init": "i = 0", "condition": "i < n", "update": "i = i + 1", "body": [
+       {"type": "if", "condition": "i = 3?", "then": [{"type": "continue"}]},
+       {"type": "if", "condition": "i > 8?", "then": [{"type": "break"}]},
+       {"type": "process", "label": "total = total + i"}]},
+     {"type": "break"}]},
+   {"label": "'ambil'", "body": [
+     {"type": "try", "exception": "NetworkError",
+      "try": [{"type": "predefined", "label": "fetchData()"}],
+      "catch": [{"type": "io", "label": "Output error"}],
+      "finally": [{"type": "process", "label": "tutup koneksi"}]},
+     {"type": "break"}]}],
+  "default": [{"type": "io", "label": "Output mode tidak dikenal"}]},
+ {"type": "ellipsis"},
+ {"type": "return", "label": "Return total"}]}

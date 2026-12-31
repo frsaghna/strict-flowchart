@@ -1,0 +1,1 @@
+{"body":[{"label":"Input n","type":"io"},{"label":"i = 0, total = 0","type":"process"},{"body":[{"condition":"i mod 2 = 0?","then":[{"label":"total = total + i","type":"process"}],"type":"if"},{"label":"i = i + 1","type":"process"}],"condition":"i < n?","type":"while"},{"label":"Output total","type":"io"}],"language":"id","title":"Jumlah bilangan genap"}

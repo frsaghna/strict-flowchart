@@ -1,0 +1,1 @@
+{"body":[{"label":"Input username, password","type":"io"},{"label":"Cek kredensial ke database","type":"predefined"},{"condition":"Kredensial valid?","else":[{"label":"Output: pesan gagal login","type":"io"}],"then":[{"label":"Output: masuk dashboard","type":"io"}],"type":"if"}],"language":"id","title":"Flowchart login"}
