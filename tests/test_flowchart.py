@@ -478,3 +478,102 @@ class TestGeometry(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestKafRound2(unittest.TestCase):
+    def _segments(self, box):
+        segs = []
+        for e in box.edges:
+            pts = e["points"]
+            for a, b in zip(pts, pts[1:]):
+                if a != b:
+                    segs.append((a, b))
+        return segs
+
+    def test_no_opposite_flow_shares_segment_all_examples(self):
+        docs = [json.loads(p.read_text())
+                for p in sorted(EXAMPLES.rglob("*.json"))]
+        docs.append({"body": [
+            {"type": "for", "init": "i = 0", "condition": "i < 10",
+             "update": "i += 1", "body": [
+                 {"type": "if", "condition": "i == 5",
+                  "then": [{"type": "continue"}]},
+                 {"type": "io", "label": "Output i"}]}]})
+        for doc in docs:
+            box = fc.build(doc)
+            segs = self._segments(box)
+            for (a, b) in segs:
+                for (c, d) in segs:
+                    # collinear overlap, opposite direction
+                    if a[0] == b[0] == c[0] == d[0] and \
+                            (b[1] - a[1]) * (d[1] - c[1]) < 0:
+                        lo = max(min(a[1], b[1]), min(c[1], d[1]))
+                        hi = min(max(a[1], b[1]), max(c[1], d[1]))
+                        self.assertLessEqual(
+                            hi - lo, 0,
+                            f"opposite vertical share x={a[0]} {lo}-{hi}")
+                    if a[1] == b[1] == c[1] == d[1] and \
+                            (b[0] - a[0]) * (d[0] - c[0]) < 0:
+                        lo = max(min(a[0], b[0]), min(c[0], d[0]))
+                        hi = min(max(a[0], b[0]), max(c[0], d[0]))
+                        self.assertLessEqual(
+                            hi - lo, 0,
+                            f"opposite horizontal share y={a[1]} {lo}-{hi}")
+
+    def test_parser_try_except_else_with(self):
+        import from_python as fp
+        import ast
+        code = ("try:\n    x = int(s)\nexcept ValueError:\n    x = 0\n"
+                "except TypeError as e:\n    x = -1\nelse:\n    print(x)\n"
+                "finally:\n    print('done')\n"
+                "with open('f') as fh:\n    data = fh.read()\n")
+        body = fp.convert_body(ast.parse(code).body, code.splitlines())
+        try_blk = body[0]
+        self.assertEqual(len(try_blk["handlers"]), 2)
+        self.assertIn("ValueError", try_blk["handlers"][0]["label"])
+        self.assertIn("TypeError", try_blk["handlers"][1]["label"])
+        self.assertTrue(try_blk.get("else"))
+        labels = json.dumps(body)
+        self.assertIn("data = fh.read()", labels)
+
+    def test_parser_unsupported_errors_with_line(self):
+        import from_python as fp
+        import ast
+        code = "x = 1\nclass Foo:\n    pass\n"
+        with self.assertRaises(ValueError) as cm:
+            fp.convert_body(ast.parse(code).body, code.splitlines())
+        self.assertIn("line 2", str(cm.exception))
+
+    def test_connector_entry_points_at_centre(self):
+        doc = {"jump_style": "connector", "body": [
+            {"type": "while", "condition": "x > 0", "body": [
+                {"type": "if", "condition": "x == 1",
+                 "then": [{"type": "break"}]},
+                {"type": "process", "label": "x -= 1"}]}]}
+        box = fc.build(doc)
+        conns = [s for s in box.shapes if s["kind"] == "connector"]
+        self.assertTrue(conns)
+        for s in conns:
+            entries = [e for e in box.edges
+                       if abs(e["points"][-1][0] - s["cx"]) < 1
+                       and abs(e["points"][-1][1] - s["cy"]) < 1]
+            exits = [e for e in box.edges
+                     if abs(e["points"][0][0] - s["cx"]) < 1
+                     and abs(e["points"][0][1] - s["cy"]) < 1]
+            self.assertTrue(entries or exits,
+                            f"no line reaches centre of {s['lines']}")
+
+    def test_annotation_open_bracket_and_ellipsis_no_arrow(self):
+        doc = {"body": [
+            {"type": "process", "label": "x = 1",
+             "annotation": "note here"},
+            {"type": "ellipsis"},
+            {"type": "process", "label": "y = 2"}]}
+        box = fc.build(doc)
+        svg = fc.render_svg(box)
+        self.assertIn("M", svg)
+        ell = [s for s in box.shapes if s["kind"] == "ellipsis"][0]
+        into = [e for e in box.edges
+                if abs(e["points"][-1][1] - (ell["cy"] - ell["h"] / 2)) < 1]
+        self.assertTrue(into)
+        self.assertFalse(any(e.get("arrow", True) for e in into))
