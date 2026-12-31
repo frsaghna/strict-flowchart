@@ -1,0 +1,46 @@
+# strict-flowchart
+
+Programming code in, strict academic flowchart out. ISO 5807 symbols,
+Ya/Tidak on every decision, black-on-white Times, and a hard guarantee
+PlantUML never gave me: **arrows do not cross**. The renderer checks every
+arrow segment and refuses to output a chart with a crossing.
+
+Built as an agent skill (works with Claude Code, Codex, Cursor, OpenCode):
+the agent translates code into structured JSON blocks, deterministic Python
+(standard library only, zero install) validates, lays out, and renders.
+
+## Try it
+
+```sh
+python3 scripts/from_python.py examples/kaf/process.py \
+  --function process > /tmp/process.json
+python3 scripts/flowchart.py /tmp/process.json \
+  --svg out/process.svg --pdf out/process.pdf --drawio out/process.drawio
+python3 scripts/flowchart.py examples/login.json \
+  --svg out/login.svg --drawio out/login.drawio
+python3 scripts/flowchart.py examples/loop-sum.json \
+  --svg out/loop-sum.svg --drawio out/loop-sum.drawio
+python3 -m unittest discover -s tests
+```
+
+Output: SVG and vector PDF for Word/LaTeX, editable draw.io for
+revision notes, and the
+JSON source so a fix is an edit, not a redraw.
+
+## How zero crossings works
+
+Structured blocks (sequence / if / while / for), each with one entry and one
+exit, stacked on a main spine. Ya goes straight down, Tidak detours right,
+loop back-edges run in a reserved left gutter and join the incoming
+flowline above the diamond (one arrow into the decision), loop exits
+in a reserved
+right channel. Nested blocks physically cannot draw outside their parent,
+so their arrows cannot cross the parent's. Then a checker verifies it.
+
+See `references/standard.md` for the JSON format and rules.
+
+Status: MVP. Python source parsing included; try/except, match and
+with are not parsed from Python yet.
+
+Full-feature example: `examples/full-feature.json` (switch, try/catch,
+break/continue as lines, annotation, ellipsis, return).
