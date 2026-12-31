@@ -251,7 +251,7 @@ class TestConstantTrueLoop(unittest.TestCase):
                          "body": [{"type": "process",
                                    "label": "total += v"}]}]}
         box = fc.build(doc)
-        self.assertIn("k, v = item berikutnya", self.labels(box))
+        self.assertIn("k, v = next item", self.labels(box))
         self.assertEqual(fc.find_crossings(box), [])
 
     def test_continue_inside_for_returns_to_check(self):
@@ -263,12 +263,12 @@ class TestConstantTrueLoop(unittest.TestCase):
                               "then": [{"type": "continue"}]},
                              {"type": "io", "label": "Output i"}]}]}
         box = fc.build(doc)
-        self.assertIn("i = item berikutnya", self.labels(box))
+        self.assertIn("i = next item", self.labels(box))
         # continue lands above the decision diamond, before assign-next
         dia = [s for s in box.shapes
                if s["lines"] == ["masih ada item"]][0]
         assign = [s for s in box.shapes
-                  if s["lines"] == ["i = item berikutnya"]][0]
+                  if s["lines"] == ["i = next item"]][0]
         self.assertLess(dia["cy"], assign["cy"])
         self.assertEqual(fc.find_crossings(box), [])
 
@@ -320,8 +320,8 @@ class TestConstantTrueLoop(unittest.TestCase):
         box = fc.build(doc)
         self.assertIn("x > 0", self.labels(box))
         edge_labels = [e.get("label") for e in box.edges]
-        self.assertIn("Tidak", edge_labels)
-        self.assertIn("Ya", edge_labels)
+        self.assertIn("No", edge_labels)
+        self.assertIn("Yes", edge_labels)
         self.assertEqual(fc.find_crossings(box), [])
 
 
@@ -342,7 +342,7 @@ class TestIsoRoutingRules(unittest.TestCase):
             entries = [e for e in box.edges if e["points"][-1] == top]
             self.assertEqual(len(entries), 1)
         labels = [e.get("label") for e in box.edges]
-        self.assertIn("Ya", labels); self.assertIn("Tidak", labels)
+        self.assertIn("Yes", labels); self.assertIn("No", labels)
         self.assertNotIn("break", self.labels(box))
         self.assertNotIn("continue", self.labels(box))
         self.assertEqual(fc.find_crossings(box), [])
