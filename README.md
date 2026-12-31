@@ -1,7 +1,8 @@
 # strict-flowchart
 
 Programming code in, strict academic flowchart out. ISO 5807 symbols,
-Ya/Tidak on every decision, black-on-white Times, and a hard guarantee
+Yes/No on every decision
+(Indonesian Ya/Tidak available with `"language": "id"`), black-on-white Times, and a hard guarantee
 PlantUML never gave me: **arrows do not cross**. The renderer checks every
 arrow segment and refuses to output a chart with a crossing.
 
