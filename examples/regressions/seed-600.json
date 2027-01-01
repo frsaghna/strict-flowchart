@@ -1,0 +1,28 @@
+{
+ "body": [
+  {
+   "type": "switch",
+   "expression": "x1",
+   "cases": [
+    {
+     "label": "0",
+     "body": [
+      {
+       "type": "break"
+      }
+     ]
+    }
+   ],
+   "default": [
+    {
+     "type": "return",
+     "label": "Return 3"
+    }
+   ]
+  },
+  {
+   "type": "preparation",
+   "label": "s4"
+  }
+ ]
+}
