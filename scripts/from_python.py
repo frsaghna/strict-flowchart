@@ -90,8 +90,15 @@ def convert(stmt, lines):
         cases, default = [], None
         for case in stmt.cases:
             body = convert_body(case.body, lines)
+            # Only an unguarded wildcard is the default. A guarded
+            # wildcard/capture (case _ if ..., case y if ...) is a real
+            # case: treating it as default would drop the guard, the
+            # capture name, and — if a later default overwrote it — the
+            # whole case body.
             if isinstance(case.pattern, ast.MatchAs) and \
-                    case.pattern.pattern is None:
+                    case.pattern.pattern is None and \
+                    case.pattern.name is None and \
+                    case.guard is None and default is None:
                 default = body
             else:
                 label = src(case.pattern, lines)
@@ -120,12 +127,57 @@ def convert(stmt, lines):
             isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
             and n.func.id == "input" for n in ast.walk(stmt.value)):
         target = ", ".join(src(t, lines) for t in stmt.targets)
-        return [{"type": "io", "label": f"Input {target}", **ref}]
+        call = next(n for n in ast.walk(stmt.value)
+                    if isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Name)
+                    and n.func.id == "input")
+        label = f"Input {target}"
+        if call.args or call.keywords:
+            # keep the prompt / keyword arguments visible, not dropped
+            label += f" ({src(call, lines)})"
+        return [{"type": "io", "label": label, **ref}]
     if isinstance(stmt, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
         return [{"type": "process", "label": src(stmt, lines), **ref}]
     raise ValueError(
         f"unsupported construct {type(stmt).__name__} "
         f"at line {stmt.lineno}: {src(stmt, lines).splitlines()[0]}")
+
+
+def convert_module(tree, lines):
+    """Convert a whole module. Top-level function/class definitions are
+    not charted here; they are returned in `skipped` (name + line) so
+    callers can report them instead of dropping them silently. Nested
+    definitions still raise via convert()."""
+    body, skipped = [], []
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            skipped.append(f"function {stmt.name} at line {stmt.lineno}")
+        elif isinstance(stmt, ast.ClassDef):
+            skipped.append(f"class {stmt.name} at line {stmt.lineno}")
+        else:
+            body.extend(convert(stmt, lines))
+    return body, skipped
+
+
+def function_doc(tree, lines, name, language):
+    """Chart one function by name. Parameters are rendered in full
+    (positional-only, defaults, *args, keyword-only, **kwargs);
+    decorators are rejected rather than silently dropped."""
+    fn = next((n for n in ast.walk(tree)
+               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and n.name == name), None)
+    if fn is None:
+        raise ValueError(f"function {name} not found")
+    if fn.decorator_list:
+        dec = fn.decorator_list[0]
+        raise ValueError(
+            f"unsupported construct decorator at line {dec.lineno}: "
+            f"@{src(dec, lines).splitlines()[0]}")
+    params = ast.unparse(fn.args)
+    start = (f"Mulai {name}({params})" if language == "id"
+             else f"Start {name}({params})")
+    return {"title": name, "language": language, "start": start,
+            "body": convert_body(fn.body, lines)}
 
 
 def main(argv=None):
@@ -148,23 +200,15 @@ def _run(args):
     lines = text.splitlines()
     tree = ast.parse(text)
     if args.function:
-        fn = next((n for n in ast.walk(tree)
-                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-                   and n.name == args.function), None)
-        if fn is None:
-            print(f"error: function {args.function} not found",
-                  file=sys.stderr)
-            return 2
-        body = convert_body(fn.body, lines)
-        params = ", ".join(a.arg for a in fn.args.args)
-        doc = {"title": args.function, "language": args.language,
-               "start": (f"Mulai {args.function}({params})"
-                         if args.language == "id"
-                         else f"Start {args.function}({params})"),
-               "body": body}
+        doc = function_doc(tree, lines, args.function, args.language)
     else:
+        body, skipped = convert_module(tree, lines)
+        for note in skipped:
+            print(f"note: skipped {note} "
+                  "(use --function to chart a function)",
+                  file=sys.stderr)
         doc = {"title": Path(args.input).stem, "language": args.language,
-               "body": convert_body(tree.body, lines)}
+               "body": body}
     print(json.dumps(doc, indent=2, ensure_ascii=False))
     return 0
 

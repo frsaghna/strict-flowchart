@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""strict-flowchart: programming flowchart, strict symbols, zero crossings.
+"""strict-flowchart: programming flowchart following ISO 5807:1985
+symbols and conventions (not a certification).
 
-Input is a structured JSON IR (see references/standard.md). The agent
-translates code/pseudocode into blocks; this script validates, lays out
-with reserved routing channels, checks for arrow crossings, and renders
-SVG (paper) + draw.io (editable). Python standard library only.
+Input is a structured JSON IR (see references/standard.md). This script
+validates, lays out with reserved routing channels, verifies the drawn
+chart (no crossing lines; drawn paths match the input JSON) before
+writing any file, and renders SVG/PDF/draw.io. Python standard library
+only.
 """
 import argparse
 import copy
@@ -15,6 +17,12 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import escape
+
+try:
+    from .verify import verify as _verify_chart
+except ImportError:  # run as a plain script / top-level module
+    sys.path.insert(0, str(Path(__file__).parent))
+    from verify import verify as _verify_chart
 
 GAP = 30          # vertical gap between stacked blocks (arrow length)
 CHANNEL = 56      # reserved routing channel width
@@ -2024,6 +2032,24 @@ def render_pdf(box, title=""):
 
 
 # ---------------------------------------------------------------------- main
+def verify_or_report(doc, box):
+    """Gate every output on the independent verifier.
+
+    Returns True when clean. On problems, prints each problem plus the
+    input JSON needed to reproduce it, and returns False; callers must
+    then write nothing and exit non-zero.
+    """
+    problems = _verify_chart(doc, box)
+    if not problems:
+        return True
+    for problem in problems:
+        print(f"error: verification failed: {problem}", file=sys.stderr)
+    print("error: no file written. Reproduce with this input JSON:",
+          file=sys.stderr)
+    print(json.dumps(doc, indent=2, ensure_ascii=False), file=sys.stderr)
+    return False
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("input", help="flowchart JSON IR")
@@ -2043,21 +2069,22 @@ def main(argv=None):
     box = build(doc)
     for reason in box.connector_reasons:
         print(f"connector pair used: {reason}", file=sys.stderr)
-    crossings = find_crossings(box)
-    if crossings:
-        for c in crossings:
-            print(f"error: {c}", file=sys.stderr)
+    if not verify_or_report(doc, box):
         return 2
+    # Render everything in memory first, so a render error cannot
+    # leave a partial set of outputs behind.
+    outputs = []
     if args.svg:
-        Path(args.svg).write_text(render_svg(box, doc.get("title", "")))
-        print(f"wrote {args.svg}")
+        outputs.append((args.svg,
+                        render_svg(box, doc.get("title", "")).encode()))
     if args.pdf:
-        Path(args.pdf).write_bytes(render_pdf(box, doc.get("title", "")))
-        print(f"wrote {args.pdf}")
+        outputs.append((args.pdf, render_pdf(box, doc.get("title", ""))))
     if args.drawio:
-        Path(args.drawio).write_text(render_drawio(box))
-        print(f"wrote {args.drawio}")
-    print(f"ok: {len(box.shapes)} symbols, 0 crossings, "
+        outputs.append((args.drawio, render_drawio(box).encode()))
+    for path, data in outputs:
+        Path(path).write_bytes(data)
+        print(f"wrote {path}")
+    print(f"ok: {len(box.shapes)} symbols, verified, 0 crossings, "
           f"{box.left + box.right + 80:.0f}x{box.height + 80:.0f}px")
     return 0
 

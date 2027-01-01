@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""strict-flowchart CLI: code or JSON in, ISO 5807 flowchart out.
+"""strict-flowchart CLI: Python code or JSON in, flowchart out,
+following ISO 5807:1985 symbols and conventions (not a certification).
+Every chart is verified before any file is written.
 
   strict-flowchart code.py --function process --pdf chart.pdf
   strict-flowchart chart.json --svg chart.svg --drawio chart.drawio
@@ -30,26 +32,21 @@ def load_doc(path, function, language):
     lines = text.splitlines()
     tree = ast.parse(text)
     if function:
-        fn = next((n for n in ast.walk(tree)
-                   if isinstance(n, (ast.FunctionDef,
-                                     ast.AsyncFunctionDef))
-                   and n.name == function), None)
-        if fn is None:
-            raise ValueError(f"function {function} not found")
-        params = ", ".join(a.arg for a in fn.args.args)
-        start = (f"Mulai {function}({params})" if language == "id"
-                 else f"Start {function}({params})")
-        return {"title": function, "language": language,
-                "start": start, "body": fp.convert_body(fn.body, lines)}
+        return fp.function_doc(tree, lines, function, language)
+    body, skipped = fp.convert_module(tree, lines)
+    for note in skipped:
+        print(f"note: skipped {note} "
+              "(use --function to chart a function)", file=sys.stderr)
     return {"title": Path(path).stem, "language": language,
-            "body": fp.convert_body(tree.body, lines)}
+            "body": body}
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="strict-flowchart",
         description="Programming code in, strict ISO 5807 academic "
-                    "flowchart out. Arrows do not cross.")
+                    "flowchart out. Every chart is checked before it is "
+                    "written; if the check fails, no file is produced.")
     ap.add_argument("input", help="Python source (.py) or flowchart "
                                   "JSON (.json)")
     ap.add_argument("--function", help="chart only this function (.py)")
@@ -80,10 +77,7 @@ def main(argv=None):
     box = fc.build(doc)
     for reason in box.connector_reasons:
         print(f"connector pair used: {reason}", file=sys.stderr)
-    crossings = fc.find_crossings(box)
-    if crossings:
-        for c in crossings:
-            print(f"error: {c}", file=sys.stderr)
+    if not fc.verify_or_report(doc, box):
         return 2
 
     stem = Path(args.input).with_suffix("")
@@ -92,22 +86,28 @@ def main(argv=None):
     if all(v is None for v in wanted.values()):
         wanted = {k: "" for k in wanted}
     title = doc.get("title", "")
+    # Render everything in memory first; write only after the
+    # verification gate above and successful rendering of all formats.
+    outputs = []
     for kind, target in wanted.items():
         if target is None:
             continue
         out = Path(target) if target else stem.with_suffix(
             {"drawio": ".drawio"}.get(kind, f".{kind}"))
         if kind == "svg":
-            out.write_text(fc.render_svg(box, title))
+            data = fc.render_svg(box, title).encode()
         elif kind == "pdf":
-            out.write_bytes(fc.render_pdf(box, title))
+            data = fc.render_pdf(box, title)
         elif kind == "drawio":
-            out.write_text(fc.render_drawio(box))
+            data = fc.render_drawio(box).encode()
         else:
-            out.write_text(json.dumps(doc, indent=2,
-                                      ensure_ascii=False) + "\n")
+            data = (json.dumps(doc, indent=2, ensure_ascii=False)
+                    + "\n").encode()
+        outputs.append((out, data))
+    for out, data in outputs:
+        out.write_bytes(data)
         print(f"wrote {out}")
-    print(f"ok: {len(box.shapes)} symbols, 0 crossings, "
+    print(f"ok: {len(box.shapes)} symbols, verified, 0 crossings, "
           f"{box.left + box.right + 80:.0f}x{box.height + 80:.0f}px")
     return 0
 
