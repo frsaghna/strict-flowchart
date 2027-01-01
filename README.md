@@ -67,7 +67,11 @@ break/continue as lines, annotation, ellipsis, return).
 Guaranteed by the engine, for every valid flowchart JSON: the chart
 renders (never refused), arrows do not cross, opposite-flow lines never
 share a segment, lines do not touch unrelated symbols, every decision
-has one entry and labelled exits, and no line dangles. A jump that
+has one entry and labelled exits, and no line dangles. The verifier
+(`scripts/verify.py`) also rebuilds the drawn execution-path graph from
+the geometry alone and requires it to match the control-flow graph of
+the JSON, Yes/No labels included; CI runs it over 10,000 seeded random
+programs on every push. A jump that
 cannot be routed as a line uses a connector pair for that jump only.
 The Python parser never drops or merges code silently: unsupported
 constructs error with a line number, skipped functions/classes are
