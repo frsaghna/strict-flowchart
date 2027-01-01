@@ -476,6 +476,17 @@ class TestGeometry(unittest.TestCase):
                     f"dangling reversal in {pts}")
 
 
+    def test_switch_break_reaches_statement_after(self):
+        # Regression seed 600: case breaks, default returns, so the
+        # statement after the switch is reachable via the break.
+        doc = json.loads((pathlib.Path(__file__).parent.parent /
+                          "examples/regressions/seed-600.json")
+                         .read_text())
+        box = fc.build(doc)
+        labels = [" ".join(sh["lines"]) for sh in box.shapes]
+        self.assertIn("s4", labels)
+
+
 if __name__ == "__main__":
     unittest.main()
 
