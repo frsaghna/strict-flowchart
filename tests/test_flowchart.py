@@ -684,3 +684,172 @@ class TestExecutionPathGraph(unittest.TestCase):
                              and abs(e["points"][0][1]
                                      - (first["cy"] + first["h"] / 2)) < 1)]
         self.assertGraphMismatch(doc, box)
+
+
+class TestVerifyBeforeWrite(unittest.TestCase):
+    """Fault injection: a corrupted built chart must produce no file
+    (and not truncate existing outputs) at either entry point."""
+
+    def _corrupt_build(self):
+        real_build = fc.build
+
+        def bad_build(doc):
+            box = real_build(doc)
+            # swap Yes/No: drawn paths no longer match the JSON
+            for e in box.edges:
+                if e.get("label") == "Yes":
+                    e["label"] = "No"
+                elif e.get("label") == "No":
+                    e["label"] = "Yes"
+            return box
+
+        return real_build, bad_build
+
+    def test_flowchart_main_writes_nothing_on_verify_failure(self):
+        import contextlib
+        import io
+        import tempfile
+        doc = {"body": [{"type": "if", "condition": "ok?",
+                         "then": [{"type": "process", "label": "yes path"}],
+                         "else": [{"type": "process", "label": "no path"}]}]}
+        real_build, bad_build = self._corrupt_build()
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            src = td / "in.json"
+            src.write_text(json.dumps(doc))
+            outs = [td / n for n in ("o.svg", "o.pdf", "o.drawio")]
+            for o in outs:
+                o.write_text("sentinel")
+            fc.build = bad_build
+            try:
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = fc.main([str(src), "--svg", str(outs[0]),
+                                  "--pdf", str(outs[1]),
+                                  "--drawio", str(outs[2])])
+            finally:
+                fc.build = real_build
+            self.assertNotEqual(rc, 0)
+            for o in outs:
+                self.assertEqual(o.read_text(), "sentinel")
+            self.assertIn("verification failed", err.getvalue())
+            self.assertIn("yes path", err.getvalue())  # reproduce JSON
+
+    def test_cli_main_writes_nothing_on_verify_failure(self):
+        import contextlib
+        import io
+        import tempfile
+        import cli
+        real_build, bad_build = self._corrupt_build()
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            src = td / "in.py"
+            src.write_text("if ok:\n    x = 1\nelse:\n    x = 2\n")
+            outs = [td / n for n in ("o.svg", "o.pdf", "o.drawio",
+                                     "o.json")]
+            for o in outs:
+                o.write_text("sentinel")
+            cli.fc.build = bad_build
+            try:
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = cli.main([str(src), "--svg", str(outs[0]),
+                                   "--pdf", str(outs[1]),
+                                   "--drawio", str(outs[2]),
+                                   "--json", str(outs[3])])
+            finally:
+                cli.fc.build = real_build
+            self.assertNotEqual(rc, 0)
+            for o in outs:
+                self.assertEqual(o.read_text(), "sentinel")
+            self.assertIn("verification failed", err.getvalue())
+            self.assertIn("x = 1", err.getvalue())  # reproduce JSON
+
+
+class TestParserNoSilentDrops(unittest.TestCase):
+    def _body(self, code):
+        import ast
+        import from_python as fp
+        return fp.convert_body(ast.parse(code).body, code.splitlines())
+
+    def test_kwargs_assignment_and_print_kept(self):
+        text = json.dumps(self._body(
+            "x = f(a, k=2, **kw)\nprint(y, sep=',', end='!')\n"))
+        self.assertIn("k=2", text)
+        self.assertIn("**kw", text)
+        self.assertIn("sep=','", text)
+        self.assertIn("end='!'", text)
+
+    def test_input_prompt_and_kwargs_kept(self):
+        text = json.dumps(self._body(
+            "x = int(input(prompt='Name? '))\ny = input('Age? ')\n"))
+        self.assertIn("prompt='Name? '", text)
+        self.assertIn("Age? ", text)
+
+    def test_guarded_wildcard_case_not_dropped(self):
+        body = self._body("match x:\n    case _ if x > 0:\n"
+                          "        f()\n    case _:\n        g()\n")
+        text = json.dumps(body)
+        self.assertIn("_ if x > 0", text)
+        self.assertIn("f()", text)
+        self.assertIn("g()", text)
+
+    def test_capture_guard_case_not_dropped(self):
+        body = self._body("match x:\n    case y if y > 0:\n"
+                          "        f(y)\n    case _:\n        g()\n")
+        text = json.dumps(body)
+        self.assertIn("y if y > 0", text)
+        self.assertIn("f(y)", text)
+
+    def test_module_defs_reported_skipped(self):
+        import ast
+        import from_python as fp
+        code = "def f():\n    pass\nclass C:\n    pass\nx = 1\n"
+        body, skipped = fp.convert_module(ast.parse(code),
+                                          code.splitlines())
+        self.assertEqual([b["label"] for b in body], ["x = 1"])
+        self.assertIn("function f at line 1", skipped)
+        self.assertIn("class C at line 3", skipped)
+
+    def test_module_skip_note_on_stderr(self):
+        import contextlib
+        import io
+        import tempfile
+        import from_python as fp
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "mod.py"
+            src.write_text("def f():\n    pass\nx = 1\n")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                rc = fp.main([str(src)])
+            self.assertEqual(rc, 0)
+            self.assertIn("skipped function f at line 1", err.getvalue())
+            self.assertIn("x = 1", out.getvalue())
+
+    def test_nested_def_and_class_rejected_with_line(self):
+        import ast
+        import from_python as fp
+        for code in ("def f():\n    def g():\n        pass\n",
+                     "def f():\n    class C:\n        pass\n"):
+            tree = ast.parse(code)
+            with self.assertRaises(ValueError) as cm:
+                fp.convert_body(tree.body[0].body, code.splitlines())
+            self.assertIn("line 2", str(cm.exception))
+
+    def test_function_params_rendered_in_full(self):
+        import ast
+        import from_python as fp
+        code = "def f(a, /, b=1, *args, c, **kw):\n    pass\n"
+        doc = fp.function_doc(ast.parse(code), code.splitlines(),
+                              "f", "en")
+        self.assertEqual(doc["start"],
+                         "Start f(a, /, b=1, *args, c, **kw)")
+
+    def test_decorated_function_rejected_with_line(self):
+        import ast
+        import from_python as fp
+        code = "@wrap\ndef f():\n    pass\n"
+        with self.assertRaises(ValueError) as cm:
+            fp.function_doc(ast.parse(code), code.splitlines(), "f", "en")
+        self.assertIn("line 1", str(cm.exception))
