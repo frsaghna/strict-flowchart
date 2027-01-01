@@ -1,5 +1,7 @@
 # strict-flowchart
 
+[![tests](https://github.com/frsaghna/strict-flowchart/actions/workflows/test.yml/badge.svg)](https://github.com/frsaghna/strict-flowchart/actions/workflows/test.yml)
+
 Programming code in, strict academic flowchart out. ISO 5807 symbols,
 Yes/No on every decision
 (Indonesian Ya/Tidak available with `"language": "id"`), black-on-white Times, and a hard guarantee
