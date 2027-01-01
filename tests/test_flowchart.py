@@ -619,3 +619,68 @@ class TestPropertyGuarantees(unittest.TestCase):
         self.assertIn("1 if x > 0", text)
         self.assertIn("k=2", text)
         self.assertIn("**kw", text)
+
+
+class TestExecutionPathGraph(unittest.TestCase):
+    """verify() must reject charts whose drawn execution paths do not
+    match the JSON control flow, not just geometrically bad charts."""
+
+    def assertGraphMismatch(self, doc, box):
+        from verify import verify
+        problems = verify(doc, box)
+        self.assertTrue(
+            any(p.startswith("graph") and "mismatch" in p
+                for p in problems),
+            problems)
+
+    def test_swapped_branches_rejected(self):
+        doc = {"body": [{"type": "if", "condition": "ok?",
+                         "then": [{"type": "process", "label": "yes path"}],
+                         "else": [{"type": "process", "label": "no path"}]}]}
+        box = fc.build(doc)
+        for e in box.edges:
+            if e.get("label") == "Yes":
+                e["label"] = "No"
+            elif e.get("label") == "No":
+                e["label"] = "Yes"
+        self.assertGraphMismatch(doc, box)
+
+    def test_redirected_loopback_rejected(self):
+        doc = {"body": [{"type": "while", "condition": "again?",
+                         "body": [{"type": "process", "label": "work"}]},
+                        {"type": "process", "label": "done"}]}
+        box = fc.build(doc)
+        dia = [s for s in box.shapes if s["kind"] == "decision"][0]
+        done = [s for s in box.shapes
+                if s["lines"] == ["done"]][0]
+        # loop-back: the edge ending on the incoming line above the
+        # diamond; redirect its end onto the "done" symbol instead
+        loopback = [e for e in box.edges
+                    if abs(e["points"][-1][0] - dia["cx"]) < 1
+                    and e["points"][-1][1] < dia["cy"] - dia["h"] / 2
+                    and len(e["points"]) > 2][0]
+        loopback["points"][-1] = (done["cx"], done["cy"] - done["h"] / 2)
+        self.assertGraphMismatch(doc, box)
+
+    def test_wrong_connector_id_rejected(self):
+        doc = {"jump_style": "connector",
+               "body": [{"type": "while", "condition": "again?",
+                         "body": [{"type": "if", "condition": "stop?",
+                                   "then": [{"type": "break"}]}]},
+                        {"type": "process", "label": "done"}]}
+        box = fc.build(doc)
+        conns = [s for s in box.shapes if s["kind"] == "connector"]
+        self.assertGreaterEqual(len(conns), 2)
+        conns[0]["lines"] = ["BX"]
+        self.assertGraphMismatch(doc, box)
+
+    def test_missing_line_rejected_by_graph_check(self):
+        doc = {"body": [{"type": "process", "label": "first"},
+                        {"type": "process", "label": "second"}]}
+        box = fc.build(doc)
+        first = [s for s in box.shapes if s["lines"] == ["first"]][0]
+        box.edges = [e for e in box.edges
+                     if not (abs(e["points"][0][0] - first["cx"]) < 1
+                             and abs(e["points"][0][1]
+                                     - (first["cy"] + first["h"] / 2)) < 1)]
+        self.assertGraphMismatch(doc, box)
