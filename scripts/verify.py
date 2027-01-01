@@ -32,6 +32,10 @@ def _terminal_blk(blk):
     if blk.get("type") in ("break", "continue", "return", "raise",
                            "terminator"):
         return True
+    if blk.get("type") == "if" and blk.get("else"):
+        return _seq_terminal(blk["then"]) and _seq_terminal(blk["else"])
+    if blk.get("type") in ("switch", "try"):
+        return _always_exits([blk])
     # constant-true loop with no break traps the flow
     if blk.get("type") in ("while", "for") and \
             str(blk.get("condition", "")).strip().strip("()").lower() \
@@ -53,6 +57,29 @@ def _terminal_blk(blk):
             return False
         return not has_break(blk.get("body", []))
     return False
+
+def _seq_terminal(blocks):
+    return bool(blocks) and _terminal_blk(blocks[-1])
+
+
+def _always_exits(blocks):
+    if not blocks:
+        return False
+    last = blocks[-1]
+    if last.get("type") in ("return", "raise", "terminator"):
+        return True
+    if last.get("type") == "if" and last.get("else"):
+        return _always_exits(last["then"]) and _always_exits(last["else"])
+    if last.get("type") == "switch" and last.get("default"):
+        return all(_always_exits(c.get("body", []))
+                   for c in last.get("cases", [])) and \
+            _always_exits(last["default"])
+    if last.get("type") == "try":
+        handlers = last.get("handlers") or [{"body": last.get("catch", [])}]
+        return _always_exits(last.get("try", [])) and \
+            all(_always_exits(h.get("body", [])) for h in handlers)
+    return False
+
 
 def _expected_labels(blocks, out=None):
     out = [] if out is None else out
@@ -94,7 +121,7 @@ def _expected_one(blk, out):
             for h in blk.get("handlers", []):
                 _expected_labels(h.get("body", []), out)
             _expected_labels(blk.get("catch", []), out)
-            if not (blk.get("try") and _terminal_blk(blk["try"][-1])):
+            if not _seq_terminal(blk.get("try", [])):
                 _expected_labels(blk.get("else", []), out)
             _expected_labels(blk.get("finally", []), out)
         elif t == "parallel":

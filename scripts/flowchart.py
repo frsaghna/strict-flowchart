@@ -139,6 +139,13 @@ def edge(points, label=None, label_at=None, arrow=True, anchor="start",
 
 
 def _terminal(blocks, include_terminator=True):
+    """True when flow never falls through past these blocks.
+
+    break/continue count: they leave the enclosing construct, so a
+    branch ending in one never reaches its merge. But a switch/try
+    whose paths end in break *does* reach the code after it, so for
+    those constructs only return/raise/terminator paths count.
+    """
     kinds = ("break", "continue", "return", "raise")
     if include_terminator:
         kinds += ("terminator",)
@@ -150,15 +157,33 @@ def _terminal(blocks, include_terminator=True):
     if last.get("type") == "if" and last.get("else"):
         return (_terminal(last["then"], include_terminator) and
                 _terminal(last["else"], include_terminator))
+    if last.get("type") in ("switch", "try"):
+        return _always_exits([last], include_terminator)
+    return False
+
+
+def _always_exits(blocks, include_terminator=True):
+    """True when every path returns/raises/stops (break reaches after)."""
+    kinds = ("return", "raise")
+    if include_terminator:
+        kinds += ("terminator",)
+    if not blocks:
+        return False
+    last = blocks[-1]
+    if last.get("type") in kinds:
+        return True
+    if last.get("type") == "if" and last.get("else"):
+        return (_always_exits(last["then"], include_terminator) and
+                _always_exits(last["else"], include_terminator))
     if last.get("type") == "switch" and last.get("default"):
-        return all(_terminal(c.get("body", []), include_terminator)
+        return all(_always_exits(c.get("body", []), include_terminator)
                    for c in last.get("cases", [])) and \
-            _terminal(last["default"], include_terminator)
+            _always_exits(last["default"], include_terminator)
     if last.get("type") == "try":
         handlers = last.get("handlers") or \
             [{"body": last.get("catch", [])}]
-        return _terminal(last.get("try", []), include_terminator) and \
-            all(_terminal(h.get("body", []), include_terminator)
+        return _always_exits(last.get("try", []), include_terminator) and \
+            all(_always_exits(h.get("body", []), include_terminator)
                 for h in handlers)
     return False
 
