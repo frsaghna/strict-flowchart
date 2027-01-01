@@ -138,59 +138,212 @@ def edge(points, label=None, label_at=None, arrow=True, anchor="start",
             "target": target}
 
 
+def _switch_columns(blk):
+    cases = list(blk.get("cases", []))
+    if blk.get("default") is not None:
+        cases.append({"label": "default", "body": blk["default"]})
+    columns = []
+    for i, case in enumerate(cases):
+        body = list(case.get("body", []))
+        j = i
+        while cases[j].get("fallthrough") and j + 1 < len(cases):
+            j += 1
+            body = body + list(cases[j].get("body", []))
+        columns.append(body)
+    return columns
+
+
+def _may_jump(blocks):
+    """break/continue that leaves the enclosing construct (not nested
+    loop/switch jumps)."""
+    for blk in blocks:
+        t = blk.get("type")
+        if t in ("break", "continue"):
+            return True
+        if t == "if":
+            if _may_jump(blk.get("then", [])) or \
+                    _may_jump(blk.get("else", [])):
+                return True
+        elif t == "try":
+            if any(_may_jump(blk.get(k, []) or [])
+                   for k in ("try", "catch", "finally")) or \
+                    any(_may_jump(h.get("body", []))
+                        for h in blk.get("handlers", [])) or \
+                    (not _terminal(blk.get("try", []))
+                     and _may_jump(blk.get("else", []) or [])):
+                return True
+        elif t == "parallel":
+            if any(_may_jump(b) for b in blk.get("branches", [])):
+                return True
+        elif t in ("while", "for"):
+            # jump in a nested loop's else targets the outer loop;
+            # constant-true loops never exhaust, else is unreachable
+            if not _constant_true(blk.get("condition", "")) and \
+                    _may_jump(blk.get("else", [])):
+                return True
+        elif t == "switch":
+            # continue inside a switch still targets the outer loop
+            if any(_may_jump(c.get("body", []))
+                   for c in blk.get("cases", [])):
+                return True
+        if not _fallthrough(blk):
+            break
+    return False
+
+
+def _fallthrough(blk):
+    """True when flow can reach the point after this block."""
+    t = blk.get("type")
+    if t in ("break", "continue", "return", "raise", "terminator"):
+        return False
+    if t == "if":
+        return (not _terminal(blk.get("then", []))
+                or not blk.get("else")
+                or not _terminal(blk["else"]))
+    if t == "switch":
+        # a case break reaches the code after the switch
+        return (blk.get("default") is None
+                or any(not _terminal(c) or _has_own_break(c)
+                       for c in _switch_columns(blk)))
+    if t == "try":
+        # Normal completion only: a break/return in try, handler,
+        # else or finally resumes its jump after finally, it does
+        # not reach the statement after the try.
+        handlers = blk.get("handlers") or \
+            [{"body": blk.get("catch", [])}]
+        normal = any(not _terminal(h.get("body", []))
+                     for h in handlers)
+        if blk.get("else"):
+            normal = normal or (not _terminal(blk.get("try", []))
+                                and not _terminal(blk["else"]))
+        else:
+            normal = normal or not _terminal(blk.get("try", []))
+        if blk.get("finally"):
+            return normal and not _terminal(blk["finally"])
+        return normal
+    if t in ("while", "for"):
+        if _constant_true(blk.get("condition", "")):
+            return _has_own_break(blk.get("body", []))
+        if blk.get("else"):
+            return (not _terminal(blk["else"])
+                    or _has_own_break(blk.get("body", [])))
+        return True
+    return True  # leaves, do_while (No exit), parallel (bottom bar)
+
+
 def _terminal(blocks, include_terminator=True):
     """True when flow never falls through past these blocks.
 
+    Reachable-prefix aware: [return, process] is terminal even though
+    the last block is not, because the process is unreachable.
     break/continue count: they leave the enclosing construct, so a
     branch ending in one never reaches its merge. But a switch/try
     whose paths end in break *does* reach the code after it, so for
     those constructs only return/raise/terminator paths count.
     """
-    kinds = ("break", "continue", "return", "raise")
-    if include_terminator:
-        kinds += ("terminator",)
-    if not blocks:
-        return False
-    last = blocks[-1]
-    if last.get("type") in kinds:
+    for i, blk in enumerate(blocks):
+        if blk.get("type") == "terminator":
+            if not include_terminator:
+                continue
+            if i == 0 and len(blocks) > 1:
+                continue  # leading terminator flows onward
+            return True
+        if not _fallthrough(blk):
+            return True
+    return False
+
+
+def _bottom_flow(blocks):
+    """True when flow reaches the bottom point of this sequence box:
+    normal fallthrough, or a try whose finally completes normally
+    (finally bottom flow reaches the merge/next segment even when a
+    jump is pending after it), nested inside if/switch/parallel."""
+    for i, blk in enumerate(blocks):
+        if blk.get("type") == "terminator":
+            if i == 0 and len(blocks) > 1:
+                continue
+            return False
+        if not _fallthrough(blk):
+            return _block_bottom_flow(blk)
+    return True
+
+
+def _block_bottom_flow(blk):
+    if _fallthrough(blk):
         return True
-    if last.get("type") == "if" and last.get("else"):
-        return (_terminal(last["then"], include_terminator) and
-                _terminal(last["else"], include_terminator))
-    if last.get("type") in ("switch", "try"):
-        return _always_exits([last], include_terminator)
+    t = blk.get("type")
+    if t == "try":
+        if blk.get("finally"):
+            return _bottom_flow(blk["finally"])
+        handlers = blk.get("handlers") or \
+            [{"body": blk.get("catch", [])}]
+        return _bottom_flow(blk.get("try", [])) or \
+            any(_bottom_flow(h.get("body", [])) for h in handlers) or \
+            bool(blk.get("else")) and _bottom_flow(blk["else"])
+    if t == "if":
+        return _bottom_flow(blk.get("then", [])) or \
+            bool(blk.get("else")) and _bottom_flow(blk["else"])
+    if t == "switch":
+        return any(_bottom_flow(c) for c in _switch_columns(blk))
+    if t == "parallel":
+        return any(_bottom_flow(b) for b in blk.get("branches", []))
+    if t in ("while", "for"):
+        # body bottom flow loops back; only loop-else finally flow
+        # reaches the point after the loop
+        return bool(blk.get("else")) and _bottom_flow(blk["else"])
     return False
 
 
 def _always_exits(blocks, include_terminator=True):
     """True when every path returns/raises/stops (break reaches after)."""
-    kinds = ("return", "raise")
-    if include_terminator:
-        kinds += ("terminator",)
-    if not blocks:
-        return False
-    last = blocks[-1]
-    if last.get("type") in kinds:
-        return True
-    if last.get("type") == "if" and last.get("else"):
-        return (_always_exits(last["then"], include_terminator) and
-                _always_exits(last["else"], include_terminator))
-    if last.get("type") == "switch" and last.get("default"):
-        return all(_always_exits(c.get("body", []), include_terminator)
-                   for c in last.get("cases", [])) and \
-            _always_exits(last["default"], include_terminator)
-    if last.get("type") == "try":
-        handlers = last.get("handlers") or \
-            [{"body": last.get("catch", [])}]
-        return _always_exits(last.get("try", []), include_terminator) and \
-            all(_always_exits(h.get("body", []), include_terminator)
-                for h in handlers)
+    for blk in blocks:
+        if _always_exits_block(blk, include_terminator):
+            return True
+        if not _fallthrough(blk):
+            return False
     return False
 
 
+def _always_exits_block(blk, include_terminator=True):
+    kinds = ("return", "raise")
+    if include_terminator:
+        kinds += ("terminator",)
+    t = blk.get("type")
+    if t in kinds:
+        return True
+    if t == "if" and blk.get("else"):
+        return (_always_exits(blk["then"], include_terminator) and
+                _always_exits(blk["else"], include_terminator))
+    if t == "switch" and blk.get("default") is not None:
+        return all(_always_exits(c, include_terminator)
+                   for c in _switch_columns(blk))
+    if t == "try":
+        if blk.get("finally"):
+            return _always_exits(blk["finally"], include_terminator)
+        handlers = blk.get("handlers") or \
+            [{"body": blk.get("catch", [])}]
+        if not all(_always_exits(h.get("body", []), include_terminator)
+                   for h in handlers):
+            return False
+        if _may_jump(blk.get("try", [])):
+            return False
+        if blk.get("else") and not _terminal(blk.get("try", [])):
+            return _always_exits(blk["else"], include_terminator)
+        return _always_exits(blk.get("try", []), include_terminator)
+    return False
+
+
+def _counter(cfg, key):
+    # cfg is shallow-copied per construct; counters must be shared
+    # mutable cells or sibling constructs reuse IDs and their jump
+    # anchors overwrite each other
+    cell = cfg.setdefault(key, [0])
+    cell[0] += 1
+    return cell[0]
+
+
 def _next_id(cfg, prefix):
-    cfg["construct_count"] = cfg.get("construct_count", 0) + 1
-    return f"{prefix}{cfg['construct_count']}"
+    return f"{prefix}{_counter(cfg, 'construct_count')}"
 
 
 def _entry_arrow(blocks):
@@ -214,7 +367,7 @@ def sequence(blocks, cfg, ctx=()):
                   or (blocks[i - 1].get("type") == "terminator" and i > 1)):
             break  # unreachable statements are not drawn
         child = layout(blk, cfg, ctx)
-        if i and (not _terminal(blocks[:i])
+        if i and (_bottom_flow(blocks[:i])
                   and not _no_exit_loop(blocks[i - 1])
                   or (i == 1 and blocks[0].get("type") == "terminator")):
             out.edges.append(edge([(0, y - GAP), (0, y)],
@@ -236,8 +389,7 @@ def _jump_kind(blocks):
 def _stagger(cfg):
     """Offset merge levels so merge lines from different constructs
     never share a horizontal level (opposite-flow overlap)."""
-    cfg["merge_count"] = cfg.get("merge_count", 0) + 1
-    return cfg["merge_count"] * 6
+    return _counter(cfg, "merge_count") * 6
 
 
 def layout_if(blk, cfg, ctx=()):
@@ -277,7 +429,7 @@ def layout_if(blk, cfg, ctx=()):
                               (-10, dh + GAP / 2 + 5), anchor="end",
                               arrow=_entry_arrow(spine_blocks)
                               if spine_box else False))
-        if spine_box and not _terminal(spine_blocks):
+        if spine_box and _bottom_flow(spine_blocks):
             out.edges.append(edge([(0, branch_y + spine_h),
                                    (0, merge_y)], arrow=False))
         elif not spine_box:
@@ -313,7 +465,7 @@ def layout_if(blk, cfg, ctx=()):
         out.edges.append(edge([(dw / 2, dh / 2), (chan, dh / 2),
                                (chan, merge_y), (0, merge_y)],
                               cfg["no"], (dw / 2 + 8, dh / 2 - 8)))
-        if not _terminal(blk.get("then", [])):
+        if _bottom_flow(blk.get("then", [])):
             out.edges.append(edge([(0, branch_y + then.height), (0, merge_y)],
                                   arrow=False))
         out.right = max(out.right, chan)
@@ -325,10 +477,10 @@ def layout_if(blk, cfg, ctx=()):
                                (else_x, branch_y)],
                               cfg["no"], (dw / 2 + 8, dh / 2 - 8),
                               arrow=_entry_arrow(blk.get("else", []))))
-        if not _terminal(blk.get("then", [])):
+        if _bottom_flow(blk.get("then", [])):
             out.edges.append(edge([(0, branch_y + then.height), (0, merge_y)],
                                   arrow=False))
-        if not _terminal(blk.get("else", [])):
+        if _bottom_flow(blk.get("else", [])):
             out.edges.append(edge([(else_x, branch_y + els.height),
                                    (else_x, merge_y), (0, merge_y)]))
         out.right = max(out.right, else_x + els.right)
@@ -353,13 +505,23 @@ def _has_own_break(blocks):
                 return True
         elif t == "try":
             if any(_has_own_break(blk.get(k, []))
-                   for k in ("try", "catch", "else", "finally")) or \
+                   for k in ("try", "catch", "finally")) or \
                     any(_has_own_break(h.get("body", []))
-                        for h in blk.get("handlers", [])):
+                        for h in blk.get("handlers", [])) or \
+                    (not _terminal(blk.get("try", []))
+                     and _has_own_break(blk.get("else", []) or [])):
                 return True
         elif t == "parallel":
             if any(_has_own_break(b) for b in blk.get("branches", [])):
                 return True
+        elif t in ("while", "for"):
+            # break in a nested loop's else targets this construct;
+            # constant-true loops never exhaust, else is unreachable
+            if not _constant_true(blk.get("condition", "")) and \
+                    _has_own_break(blk.get("else", [])):
+                return True
+        if not _fallthrough(blk):
+            break
     return False
 
 
@@ -408,13 +570,13 @@ def layout_constant_loop(blk, cfg, ctx=(), update=None):
     if update_box:
         update_y = body_end + GAP
         out.absorb(update_box.shifted(0, update_y))
-        if not _terminal(blk.get("body", [])):
+        if _bottom_flow(blk.get("body", [])):
             out.edges.append(edge([(0, body_end), (0, update_y)]))
         flow_end = update_y + update_box.height
     back_y = flow_end + GAP
     left_chan = -(body.left + CHANNEL)
     right_chan = body.right + CHANNEL
-    if update_box or not _terminal(blk.get("body", [])):
+    if update_box or _bottom_flow(blk.get("body", [])):
         join_x = -23 if (cont_connector and
                          f"continue:{cid}" in body.jumps) else 0
         out.edges.append(edge([(0, flow_end), (0, back_y),
@@ -491,13 +653,17 @@ def layout_while(blk, cfg, ctx=(), update=None):
             conn = leaf("connector", "C" + cid[4:])
             cy = body_end + update_gap / 2
             out.absorb(conn.shifted(0, cy - conn.height / 2))
-            out.edges.append(edge([(0, body_end),
-                                   (0, cy - conn.height / 2)]))
+            if _bottom_flow(blk.get("body", [])):
+                out.edges.append(edge([(0, body_end),
+                                       (0, cy - conn.height / 2)]))
             out.edges.append(edge([(0, cy + conn.height / 2),
                                    (0, update_y)]))
-        elif not _terminal(blk.get("body", [])):
+        elif _bottom_flow(blk.get("body", [])):
             out.edges.append(edge([(0, body_end), (0, update_y)]))
-    if update_box or not _terminal(blk.get("body", [])):
+        elif cont_t in body.jumps:
+            out.edges.append(edge(
+                [(0, body_end + update_gap / 2), (0, update_y)]))
+    if update_box or _bottom_flow(blk.get("body", [])):
         join_x = -23 if (cont_connector and cont_t in body.jumps
                          and not update_box) else 0
         out.edges.append(edge([(0, flow_end), (0, back_y),
@@ -537,6 +703,8 @@ def layout_while(blk, cfg, ctx=(), update=None):
             out.height = cy + conn.height / 2
             out.anchors[break_t] = (0, cy)
         else:
+            out.edges.append(edge([(0, merge_y), (0, merge_y + 28)],
+                                  arrow=False))
             out.anchors[break_t] = (0, merge_y + 28)
             out.height = merge_y + 28
     return out
@@ -565,12 +733,16 @@ def layout_do_while(blk, cfg, ctx=()):
     if cont_connector and cont_t in body.jumps:
         conn = leaf("connector", "C" + cid[4:])
         out.absorb(conn.shifted(0, junction_y - conn.height / 2))
-        out.edges.append(edge([(0, body_y + body.height),
-                               (0, junction_y - conn.height / 2)]))
+        if _bottom_flow(blk.get("body", [])):
+            out.edges.append(edge([(0, body_y + body.height),
+                                   (0, junction_y - conn.height / 2)]))
         out.edges.append(edge([(0, junction_y + conn.height / 2),
                                (0, dia_y)]))
     else:
-        out.edges.append(edge([(0, body_y + body.height), (0, dia_y)]))
+        if _bottom_flow(blk.get("body", [])):
+            out.edges.append(edge([(0, body_y + body.height),
+                                   (0, junction_y)], arrow=False))
+        out.edges.append(edge([(0, junction_y), (0, dia_y)]))
     out.edges.append(edge([(-dw / 2, dia_cy), (left_chan, dia_cy),
                            (left_chan, GAP / 2), (0, GAP / 2)],
                           cfg["yes"], (-dw / 2 - 8, dia_cy - 8)))
@@ -593,6 +765,8 @@ def layout_do_while(blk, cfg, ctx=()):
             out.height = cy + conn.height / 2
             out.anchors[break_t] = (0, cy)
         else:
+            out.edges.append(edge([(0, exit_y), (0, exit_y + 28)],
+                                  arrow=False))
             out.anchors[break_t] = (0, exit_y + 28)
             out.height = exit_y + 28
     return out
@@ -669,7 +843,7 @@ def layout_switch(blk, cfg, ctx=()):
         out.edges.append(edge([(spine, bus_y), (spine, col_y)],
                               label, (spine + 8, bus_y + 18),
                               arrow=_entry_arrow(body)))
-        if not _terminal(body):
+        if _bottom_flow(body):
             out.edges.append(edge([(spine, col_y + col.height),
                                    (spine, merge_y), (0, merge_y)]))
         x += w + gap
@@ -697,6 +871,8 @@ def layout_switch(blk, cfg, ctx=()):
             out.height = cy + conn.height / 2
             out.anchors[break_t] = (0, cy)
         else:
+            out.edges.append(edge([(0, merge_y), (0, merge_y + 28)],
+                                  arrow=False))
             out.anchors[break_t] = (0, merge_y + 28)
             out.height = merge_y + 28
     return out
@@ -731,10 +907,10 @@ def layout_try(blk, cfg, ctx=()):
                                    (0, else_y)],
                                   arrow=_entry_arrow(blk["else"])))
         out.absorb(else_box.shifted(0, else_y))
-        if not _terminal(blk["else"]):
+        if _bottom_flow(blk["else"]):
             out.edges.append(edge([(0, else_y + else_box.height),
                                    (0, merge_y)], arrow=False))
-    elif not _terminal(blk.get("try", [])):
+    elif _bottom_flow(blk.get("try", [])):
         out.edges.append(edge([(0, body_y + try_box.height),
                                (0, merge_y)], arrow=False))
     # handler columns sit beyond the else block's extents too: the
@@ -749,7 +925,7 @@ def layout_try(blk, cfg, ctx=()):
                               h.get("label") or cfg["exception"],
                               (hx + 8, GAP / 2 - 8), dashed=True,
                               arrow=_entry_arrow(h.get("body", []))))
-        if not _terminal(h.get("body", [])):
+        if _bottom_flow(h.get("body", [])):
             out.edges.append(edge([(hx, body_y + hbox.height),
                                    (hx, merge_y), (0, merge_y)]))
         x = hx + hbox.right
@@ -783,7 +959,7 @@ def layout_loop_else(blk, cfg, ctx):
                                (else_x, else_y)],
                               arrow=_entry_arrow(blk["else"])))
         merge_y = else_y + els.height + GAP
-        if not _terminal(blk["else"]):
+        if _bottom_flow(blk["else"]):
             out.edges.append(edge([(else_x, else_y + els.height),
                                    (else_x, merge_y), (0, merge_y)]))
         out.height = merge_y
@@ -814,11 +990,15 @@ def layout_loop_else(blk, cfg, ctx):
             conn = leaf("connector", "B" + num)
             by = out.height + GAP
             out.absorb(conn.shifted(0, by))
-            if not _terminal(blk["else"]):
+            if _bottom_flow(blk["else"]):
                 out.edges.append(edge([(0, out.height), (0, by)]))
             out.height = by + conn.height
             out.anchors[target] = (0, by + conn.height / 2)
         else:
+            if _bottom_flow(blk["else"]):
+                out.edges.append(edge([(0, out.height),
+                                       (0, out.height + 28)],
+                                      arrow=False))
             out.anchors[target] = (0, out.height + 28)
             out.height += 28
     return out
@@ -890,8 +1070,7 @@ def layout_loop_limit(blk, cfg, ctx=()):
     """ISO 9.2.2.6 loop limit: two-part symbol, same identifier on both
     parts, test conditions inside the part where the test happens."""
     cid = _next_id(cfg, "loop")
-    cfg["loop_count"] = cfg.get("loop_count", 0) + 1
-    name = blk.get("name") or f"L{cfg['loop_count']}"
+    name = blk.get("name") or f"L{_counter(cfg, 'loop_count')}"
     body = sequence(blk.get("body", []), cfg, ctx + (("loop", cid),))
     if blk["type"] == "do_while":
         top_lines = [name]
@@ -916,7 +1095,8 @@ def layout_loop_limit(blk, cfg, ctx=()):
                                (0, conn.height + GAP)]))
         y = conn.height + GAP
     for part in (top, body, bottom):
-        if y and part is not top:
+        if y and part is not top and \
+                not (part is bottom and _terminal(blk.get("body", []))):
             out.edges.append(edge([(0, y - GAP), (0, y)]))
         out.absorb(part.shifted(0, y))
         y += part.height + GAP
@@ -934,6 +1114,8 @@ def layout_loop_limit(blk, cfg, ctx=()):
             out.height = cy + conn.height / 2
             out.anchors[f"break:{cid}"] = (0, cy)
         else:
+            out.edges.append(edge([(0, out.height),
+                                   (0, out.height + 28)], arrow=False))
             out.anchors[f"break:{cid}"] = (0, out.height + 28)
             out.height += 28
     return out
@@ -959,8 +1141,9 @@ def layout_parallel(blk, cfg, ctx=()):
         out.absorb(branch.shifted(spine, body_y))
         out.edges.append(edge([(spine, bar_h), (spine, body_y)],
                               arrow=_entry_arrow(raw)))
-        out.edges.append(edge([(spine, body_y + branch.height),
-                               (spine, bottom_y)], arrow=False))
+        if _bottom_flow(raw):
+            out.edges.append(edge([(spine, body_y + branch.height),
+                                   (spine, bottom_y)], arrow=False))
         x += w + gap
     out.left = out.right = total / 2
     return out
@@ -971,6 +1154,9 @@ def _build(doc, jump_style, lane_extra=0, connector_targets=()):
     cfg["loop_style"] = doc.get("loop_style", "decision")
     cfg["jump_style"] = jump_style
     cfg["connector_targets"] = set(connector_targets)
+    cfg["construct_count"] = [0]
+    cfg["merge_count"] = [0]
+    cfg["loop_count"] = [0]
     start = doc.get("start") or cfg["start"]
     end = doc.get("end") or cfg["end"]
     trapped = any(_no_exit_loop(b) for b in doc["body"])
