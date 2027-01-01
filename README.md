@@ -10,7 +10,18 @@ Built as an agent skill (works with Claude Code, Codex, Cursor, OpenCode):
 the agent translates code into structured JSON blocks, deterministic Python
 (standard library only, zero install) validates, lays out, and renders.
 
-## Try it
+## Install
+
+```sh
+pipx install git+https://github.com/frsaghna/strict-flowchart
+strict-flowchart code.py --function process --pdf chart.pdf
+strict-flowchart chart.json --svg chart.svg --drawio chart.drawio
+strict-flowchart code.py   # writes code.svg/.pdf/.drawio/.json
+```
+
+Indonesian labels: `--language id` (Mulai/Selesai, Ya/Tidak).
+
+## Try it from a clone
 
 ```sh
 python3 scripts/from_python.py examples/kaf/process.py \
