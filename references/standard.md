@@ -33,19 +33,23 @@ Any block may carry an optional `source` field (e.g. `"auth.py:12-18"`)
 recording which code lines it came from. The renderer ignores it; it exists
 so a human can audit the translation.
 
-## Layout guarantees
+## Layout rules (checked before writing)
 
 - Structured blocks only: every block has one entry (top center) and one
   exit (bottom center). Nested blocks cannot draw outside their parent.
 - Loop-back lines join the incoming flowline above the diamond at a
-  junction dot, so exactly one arrow enters the decision symbol.
+  junction, so exactly one arrow enters the decision symbol.
 - Ya straight down the main spine; Tidak detours right and merges at a
-  junction dot. Loop back-edges use a reserved left gutter; loop exits use
+  junction. Loop back-edges use a reserved left gutter; loop exits use
   a reserved right channel. Each nesting level reserves its own channels.
 - Orthogonal arrows only. No diagonals, no colors, Times, black on white.
-- The crossing checker tests every arrow segment against every other
-  segment and every symbol. A proper crossing or an arrow through a symbol
-  fails the render (exit 2). Merge junctions are not crossings.
+- Before any file is written, `scripts/verify.py` checks the built chart:
+  crossings, opposite-flow overlaps, lines through symbols, dangling
+  lines, decision entries/labels, and that the drawn execution-path
+  graph matches the JSON control flow. A problem means no file is
+  written and a non-zero exit, with the input JSON printed to reproduce.
+  Tested on 10,000 randomly generated programs; strong evidence, not
+  proof for every possible input.
 - Messy flow (early return, deep break, goto) is expressed with connector
   pairs or a chart split — never by drawing a crossing line.
 
@@ -79,7 +83,8 @@ Conventions implemented, by clause:
   the part where the test happens. Default stays the decision-diamond form
   Indonesian academic charts expect.
 - 9.4.1 Connector pairs must contain the same unique identification —
-  the validator requires each connector label exactly twice.
+  the validator requires each manually specified connector label exactly
+  twice. Auto jump connectors may collect several entries into one exit.
 - 10.1.2 Symbols are uniform width per kind; text wraps, height grows.
 - 10.1.4/10.1.5 Optional `id` renders above-left, `descriptor` above-right.
 - 10.2.1.1 Flow is top-to-bottom; 10.2.1.3 crossing of lines is avoided —
@@ -102,10 +107,12 @@ for-loop continue lands above the update step, never skipping it.
 Outputs: SVG, draw.io, and vector PDF (`--pdf`). Deterministic Python
 input: `scripts/from_python.py` (ast, source line refs on every block).
 
-Constant-true loops (`while True`, `while 1`): no decision diamond.
-Entry connector C<n> leads directly into the body; the loop-back joins
-the incoming flowline above the connector so one line enters it;
-continue returns via the C<n> pair; break via B<n> is the only exit.
+Constant-true loops (`while True`, `while 1`): no decision diamond
+(known deviation, since the No branch could never be taken). Flow enters
+the body directly; the loop-back joins the incoming flowline above the
+entry so one line enters it; continue returns to that entry; break is
+the only drawn exit. Lines by default, connector pairs only under the
+routing rules below.
 No break means code after the loop is reported unreachable and no
 flowline is drawn to it. All flowlines share one stroke width.
 
@@ -115,6 +122,7 @@ lanes for exits, inner loops on inner lanes. Lines to the same target
 share its lane and join before the target. No arrowhead where a single
 line merely changes segment (pass-through merge). Connector pairs only
 when no collision-free route exists after rerouting lane offsets, or a
-jump line exceeds `max_line_length` (default 1123px, one A4 page
-height); the reason is reported. Continue/break are never process
+jump line exceeds a user-set `max_line_length` (disabled by default),
+or `"jump_style": "connector"` is set; per jump only, and the reason
+is reported. Continue/break are never process
 boxes. Function start terminators show parameters.
